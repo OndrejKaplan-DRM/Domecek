@@ -56,7 +56,7 @@ public static class Bestiary
     {
         public float K = 1;                 // scale (56-unit person = 1)
         public float Shoulder = 9.5f, Hip = 4.3f, Arm = 2.5f, Leg = 3.5f, Chest = 1f, Belly = 1f;
-        public int Skin, Torso, Pants, Boots, Head, Hands;
+        public int Skin, Torso, Pants, Boots, Hands;
         public bool Feet = true, Legs = true;
     }
 
