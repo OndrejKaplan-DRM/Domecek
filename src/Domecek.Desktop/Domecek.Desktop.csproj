@@ -1,0 +1,34 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>disable</Nullable>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <AssemblyName>Domecek</AssemblyName>
+    <RootNamespace>Domecek.Desktop</RootNamespace>
+    <Version>1.0.0</Version>
+    <Product>Domeček</Product>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <ServerGarbageCollection>false</ServerGarbageCollection>
+    <TieredPGO>true</TieredPGO>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Domecek.Core\Domecek.Core.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Raylib-cs" Version="8.1.0" />
+  </ItemGroup>
+
+  <!-- Freedoom (BSD licence) ships next to the executable so the game runs out of the box. -->
+  <ItemGroup>
+    <None Include="..\..\wad\freedoom1.wad" Link="wad\freedoom1.wad" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('..\..\wad\freedoom1.wad')" />
+    <None Include="..\..\wad\freedoom2.wad" Link="wad\freedoom2.wad" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('..\..\wad\freedoom2.wad')" />
+    <None Include="..\..\music\README.txt" Link="music\README.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('..\..\music\README.txt')" />
+    <None Include="..\..\wad\FREEDOOM-COPYING.txt" Link="wad\FREEDOOM-COPYING.txt" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" Condition="Exists('..\..\wad\FREEDOOM-COPYING.txt')" />
+  </ItemGroup>
+
+</Project>

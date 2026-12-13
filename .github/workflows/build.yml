@@ -31,20 +31,20 @@ jobs:
         run: dotnet build -c Release
 
       - name: Headless tests (Doom)
-        run: dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom1.wad test-out/doom
+        run: dotnet run --project tools/Domecek.Headless -c Release -- test wad/freedoom1.wad test-out/doom
 
       - name: Headless tests (Doom II)
-        run: dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom2.wad test-out/doom2
+        run: dotnet run --project tools/Domecek.Headless -c Release -- test wad/freedoom2.wad test-out/doom2
 
       - name: Publish single-file exe
         run: >
-          dotnet publish src/CsDoom.Desktop -c Release -r win-x64 --self-contained true
+          dotnet publish src/Domecek.Desktop -c Release -r win-x64 --self-contained true
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
           -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish/win-x64
 
       - uses: actions/upload-artifact@v4
         with:
-          name: CsDoom-win-x64
+          name: Domecek-win-x64
           path: publish/win-x64
 
       - uses: actions/upload-artifact@v4
