@@ -14,6 +14,7 @@ using Domecek.Wad;
 //   Domecek.Headless test3d   <wad> <map>
 //   Domecek.Headless music    <wad> [outdir]
 
+if (args.Length >= 2 && args[0] == "creatures") { CreaturePreview.Run(args[1], args.Length > 2 ? args[2] : null); return 0; }
 if (args.Length < 2) { Console.WriteLine("usage: test <wad> [outdir] | geometry <wad> <map> [outdir] | models <wad> [outdir] | test3d <wad> <map> | music <wad> [outdir]"); return 2; }
 var wad = WadFile.Open(args[1]);
 

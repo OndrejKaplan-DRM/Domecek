@@ -225,11 +225,13 @@ internal static unsafe class Gpu
     }
 }
 
-/// <summary>GPU model of one sprite frame.</summary>
+/// <summary>GPU model of one sprite frame (levels of detail).</summary>
 internal sealed class GpuModel
 {
-    public VoxelModel Model;
-    public FaceVao Vao;
+    public SpriteModel Model;
+    public FaceVao[] Vaos;
+    public VoxelMesh Mesh(int lod) => Model.Lods[Math.Min(lod, Model.Lods.Length - 1)];
+    public FaceVao Vao(int lod) => Vaos[Math.Min(lod, Vaos.Length - 1)];
 }
 
 /// <summary>
@@ -242,8 +244,8 @@ internal sealed class ModelCache : IDisposable
     private readonly uint[] _pal;
     private readonly Dictionary<string, GpuModel> _ready = new();
     private readonly HashSet<string> _requested = new();
-    private readonly BlockingCollection<(string key, SpriteFrame frame, float cell, bool solid, bool weapon)> _queue = new();
-    private readonly ConcurrentQueue<(string key, VoxelModel model)> _built = new();
+    private readonly BlockingCollection<(string key, string sprite, SpriteFrame frame, bool solid, bool bright, bool weapon)> _queue = new();
+    private readonly ConcurrentQueue<(string key, SpriteModel model)> _built = new();
     private readonly Thread _worker;
     private volatile bool _stop;
 
@@ -259,30 +261,28 @@ internal sealed class ModelCache : IDisposable
         foreach (var job in _queue.GetConsumingEnumerable())
         {
             if (_stop) return;
-            VoxelModel m = null;
-            try
-            {
-                m = job.weapon ? ModelBuilder.BuildWeapon(job.frame, _pal, job.key) : ModelBuilder.Build(job.frame, _pal, job.cell, job.solid, job.key);
-            }
-            catch { m = null; }
+            SpriteModel m = null;
+            try { m = SpriteModels.Build(job.frame, job.sprite, _pal, job.solid, job.bright, job.weapon); }
+            catch (Exception e) { Console.WriteLine($"model {job.key}: {e.Message}"); m = null; }
             _built.Enqueue((job.key, m));
         }
     }
 
-    public GpuModel Get(string sprite, int frame, bool solidDecoration, bool weapon = false)
+    public GpuModel Get(string sprite, int frame, bool solidDecoration, bool weapon = false, bool bright = false)
     {
-        string key = (weapon ? "W:" : "") + sprite + (char)('A' + frame);
+        string key = (weapon ? "W:" : "") + sprite + (char)('A' + frame) + (bright ? "*" : "");
         if (_ready.TryGetValue(key, out var g)) return g;
         if (_requested.Add(key))
         {
             var fr = _sprites.GetFrame(sprite, frame);
             if (fr == null) { _ready[key] = null; return null; }
-            _queue.Add((key, fr, weapon ? 1f : 2f, solidDecoration, weapon));
+            _queue.Add((key, sprite, fr, solidDecoration, bright, weapon));
         }
         return null;
     }
 
-    public void Add(string key, VoxelModel m) => _ready[key] = m == null ? null : new GpuModel { Model = m, Vao = new FaceVao(m.Faces) };
+    public void Add(string key, SpriteModel m) =>
+        _ready[key] = m == null ? null : new GpuModel { Model = m, Vaos = m.Lods.Select(l => new FaceVao(l.Faces)).ToArray() };
 
     /// <summary>Uploads finished models; at most <paramref name="budget"/> per call.</summary>
     public void Upload(int budget = 12)
@@ -296,7 +296,7 @@ internal sealed class ModelCache : IDisposable
     {
         _stop = true;
         _queue.CompleteAdding();
-        foreach (var g in _ready.Values) g?.Vao.Dispose();
+        foreach (var g in _ready.Values) if (g != null) foreach (var v in g.Vaos) v.Dispose();
         _ready.Clear();
     }
 }

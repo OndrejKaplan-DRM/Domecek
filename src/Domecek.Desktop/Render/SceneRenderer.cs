@@ -51,6 +51,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     public int DrawnFaces, DrawnChunks;
 
     private readonly ModelCache _models;
+    private readonly CreatureCache _creatures = new();
     private readonly Dictionary<Patch, Texture2D> _patchTex = new();
 
     private RenderTexture2D _sceneRt, _weaponRt;
@@ -58,7 +59,8 @@ internal sealed unsafe class SceneRenderer : IDisposable
     private float _time;
     public string Status = "";
     public readonly long[] Prof = new long[6];
-    public int PendingModels => _models.Pending;
+    public int PendingModels => _models.Pending + _creatures.Pending;
+    public int DrawnCreatureFaces;
     public double LastBuildMs;
 
     public SceneRenderer(GameSession s)
@@ -132,8 +134,12 @@ internal sealed unsafe class SceneRenderer : IDisposable
         }
         _surfaces = new SurfaceBuilder(_geo, _surfAtlas);
         foreach (var mo in w.Mobjs)
-            if (mo.State != null && !mo.Info.Flags.HasFlag(MF.Missile))
-                _models.Get(mo.State.Sprite, mo.State.Frame, IsSolidDeco(mo.Info));
+        {
+            if (mo.State == null || mo.Info.Flags.HasFlag(MF.Missile)) continue;
+            if (_creatures.Known(mo.Info.Name)) _creatures.Get(mo.Info.Name);
+            else if (CorpseOf(mo) is var (cn, _) && cn != null) _creatures.Get(cn);
+            else _models.Get(mo.State.Sprite, mo.State.Frame, IsSolidDeco(mo.Info), bright: mo.State.Bright);
+        }
         LastBuildMs = sw.Elapsed.TotalMilliseconds;
         Status = $"{w.Level.Name}: {_geo.Polys.Length} subsectors, atlas {_surfAtlas.Width}×{_surfAtlas.Height}, {LastBuildMs:0} ms";
     }
@@ -238,6 +244,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         long a1 = System.Diagnostics.Stopwatch.GetTimestamp();
         UploadSky(v.World);
         _models.Upload();
+        _creatures.Upload();
         var player = v.World == _s.World ? _s.Player : null;
         CollectLights(v, player);
         long a2 = System.Diagnostics.Stopwatch.GetTimestamp();
@@ -398,27 +405,46 @@ internal sealed unsafe class SceneRenderer : IDisposable
             float rad = (float)Math.Max(mo.Radius, 24);
             if (!Gpu.BoxVisible(vp, new Vector3((float)x - rad, (float)z - 8, (float)-y - rad), new Vector3((float)x + rad, (float)(z + Math.Max(mo.Height, 32) + 40), (float)-y + rad))) continue;
             var info = mo.Info;
-            bool effect = info.Flags.HasFlag(MF.Missile) || (info.DoomEdNum < 0 && info.Name != "Player" && !info.Flags.HasFlag(MF.CountKill) && !info.Flags.HasFlag(MF.Special));
-            GpuModel g = effect ? null : _models.Get(mo.State.Sprite, mo.State.Frame, IsSolidDeco(info));
-            if (g == null) { billboards.Add((mo, x, y, z)); continue; }
-            double yaw;
-            if (info.Flags.HasFlag(MF.Special)) { yaw = _time * 1.3 + (mo.SpawnPoint.X + mo.SpawnPoint.Y) * 0.01; z += 3 + 2 * Math.Sin(_time * 2.2 + mo.SpawnPoint.X * 0.1); }
-            else if (g.Model.FaceCamera) yaw = Math.Atan2(v.Y - y, v.X - x);
-            else
+            if (_creatures.Known(info.Name))
             {
-                double pa = mo.PAngle, a = mo.Angle;
-                double d = World.AngleDiff(a, pa);
-                yaw = Math.Abs(d) < Math.PI / 2 ? pa + d * frac : a;
+                var gc = _creatures.Get(info.Name);
+                if (gc != null)
+                {
+                    var anim = StateClassifier.Classify(mo, frac, _time);
+                    DrawCreature(gc, mo, anim, x, y, z, vp, eye, frac);
+                    // Bursting floaters: the explosion picture plays over the model.
+                    if (anim.Cat == AnimCat.Death && (gc.Model.Def.Rig == RigKind.Orb || info.Name == "PainElemental")) billboards.Add((mo, x, y, z));
+                    continue;
+                }
             }
+            // Corpses placed by the map (dead soldiers, imps …) are the creatures themselves, lying down.
+            if (CorpseOf(mo) is var (cname, ccat) && cname != null)
+            {
+                var gc = _creatures.Get(cname);
+                if (gc != null)
+                {
+                    var anim = new AnimInput { Cat = ccat, Phase = 1, Time = _time, Seed = mo.SpawnPoint.GetHashCode() };
+                    DrawCreature(gc, mo, anim, x, y, z, vp, eye, frac);
+                    continue;
+                }
+            }
+            bool effect = info.Flags.HasFlag(MF.Missile) || (info.DoomEdNum < 0 && info.Name != "Player" && !info.Flags.HasFlag(MF.CountKill) && !info.Flags.HasFlag(MF.Special));
+            GpuModel g = effect ? null : _models.Get(mo.State.Sprite, mo.State.Frame, IsSolidDeco(info), bright: mo.State.Bright);
+            if (g == null) { billboards.Add((mo, x, y, z)); continue; }
+            // Fixed orientation: pickups and decorations keep the direction the map gave them.
+            double yaw = mo.Angle;
+            if (info.Flags.HasFlag(MF.Special) && g.Model.Kind != SpriteShape.Flat) z += 2.5 + 1.5 * Math.Sin(_time * 2.2 + mo.SpawnPoint.X * 0.1);
             var mm = Raymath.MatrixMultiply(Raymath.MatrixRotateY((float)yaw), Raymath.MatrixTranslate((float)x, (float)z, (float)-y));
+            int lod = LodFor(Math.Sqrt(dx * dx + dy * dy + (z - v.Z) * (z - v.Z)), SpriteModel.LodCell, g.Model.Lods.Length);
+            var mesh = g.Mesh(lod);
             M(_model, "mvp", Raymath.MatrixMultiply(mm, vp));
             M(_model, "matModel", mm);
-            F3(_model, "origin", g.Model.Origin); F(_model, "cellSize", g.Model.Cell); F3(_model, "offset", Vector3.Zero);
+            F3(_model, "origin", mesh.Origin); F(_model, "cellSize", mesh.Cell); F3(_model, "offset", Vector3.Zero);
             F(_model, "level", mo.Sector.LightLevel);
-            F(_model, "fullBright", mo.State.Bright ? 1 : 0);
+            F(_model, "fullBright", 0);
             F(_model, "fuzz", mo.Is(MF.Shadow) ? 1 : 0);
             F(_model, "forceSharp", 0);
-            g.Vao.Draw();
+            g.Vao(lod).Draw();
         }
         Rlgl.DisableShader();
 
@@ -457,6 +483,61 @@ internal sealed unsafe class SceneRenderer : IDisposable
         }
         Rlgl.DrawRenderBatchActive();
         Raylib.EndShaderMode();
+    }
+
+    private static readonly Dictionary<string, int> CorpseSprites = new()
+    {
+        ["POSS"] = 3004, ["SPOS"] = 9, ["TROO"] = 3001, ["SARG"] = 3002, ["HEAD"] = 3005, ["BOSS"] = 3003, ["BOS2"] = 69,
+        ["SKEL"] = 66, ["FATT"] = 67, ["BSPI"] = 68, ["CPOS"] = 65, ["SSWV"] = 84, ["VILE"] = 64, ["PAIN"] = 71,
+    };
+
+    /// <summary>A map decoration that shows a dead monster: which creature, lying dead or torn apart.</summary>
+    private (string, AnimCat) CorpseOf(Mobj mo)
+    {
+        if (mo.Info.Flags.HasFlag(MF.CountKill) || mo.State == null || !CorpseSprites.TryGetValue(mo.State.Sprite, out int ed)) return (null, AnimCat.Idle);
+        if (!ThingDefs.ByEdNum.TryGetValue(ed, out var mon) || !Bestiary.Has(mon.Name)) return (null, AnimCat.Idle);
+        for (var st = mon.XDeath; st != null; st = st.Tics < 0 ? null : st.Next)
+            if (st.Frame == mo.State.Frame) return (mon.Name, AnimCat.XDeath);
+        return (mon.Name, AnimCat.Death);
+    }
+
+    private int LodFor(double dist, float[] cells, int count)
+    {
+        double k = _rtH / (2 * Math.Tan(VerticalFov() * Math.PI / 360));
+        int lod = 0;
+        while (lod < count - 1 && cells[lod] * k / Math.Max(1, dist) < 0.55) lod++;
+        return lod;
+    }
+
+    private void DrawCreature(GpuCreature gc, Mobj mo, AnimInput anim, double x, double y, double z, Matrix4x4 vp, Vector3 eye, double frac)
+    {
+        var def = gc.Model.Def;
+        CreatureAnim.Apply(def, gc.Pose, anim);
+        double pa = mo.PAngle, a = mo.Angle;
+        double d = World.AngleDiff(a, pa);
+        double yaw = Math.Abs(d) < Math.PI / 2 ? pa + d * frac : a;
+        var thing = Raymath.MatrixMultiply(Raymath.MatrixRotateY((float)yaw), Raymath.MatrixTranslate((float)x, (float)z, (float)-y));
+        double dist = Math.Max(1, Math.Sqrt((x - eye.X) * (x - eye.X) + (y + eye.Z) * (y + eye.Z) + (z - eye.Y) * (z - eye.Y)));
+        int lod = LodFor(dist, CreatureModel.LodCell, gc.Lods.Length);
+        F(_model, "level", mo.Sector.LightLevel);
+        F(_model, "fullBright", 0);
+        F(_model, "fuzz", mo.Is(MF.Shadow) ? 1 : 0);
+        F(_model, "forceSharp", 0);
+        F4(_model, "tint", new Vector4(0.42f, 0.03f, 0.02f, gc.Pose.Blood));
+        var parts = gc.Model.Lods[lod];
+        var vaos = gc.Lods[lod];
+        for (int b = 0; b < parts.Length; b++)
+        {
+            if (vaos[b] == null) continue;
+            var pm = Matrix4x4.Transpose(gc.Pose.World[b]);
+            var mm = Raymath.MatrixMultiply(pm, thing);
+            M(_model, "mvp", Raymath.MatrixMultiply(mm, vp));
+            M(_model, "matModel", mm);
+            F3(_model, "origin", parts[b].Origin); F(_model, "cellSize", parts[b].Cell); F3(_model, "offset", Vector3.Zero);
+            vaos[b].Draw();
+            DrawnCreatureFaces += vaos[b].Count;
+        }
+        F4(_model, "tint", Vector4.Zero);
     }
 
     /// <summary>The title logo floats in front of the attract camera, above the world (own pass, no depth clash).</summary>
@@ -504,26 +585,26 @@ internal sealed unsafe class SceneRenderer : IDisposable
         foreach (var psp in new[] { p.WeaponSprite, p.FlashSprite })
         {
             if (psp.State == null) continue;
-            var g = _models.Get(psp.State.Sprite, psp.State.Frame, false, weapon: true);
+            var g = _models.Get(psp.State.Sprite, psp.State.Frame, false, weapon: true, bright: psp.State.Bright);
             if (g == null) continue;
             // Local (l, z) → screen (sx + l, sy − z); render Y = 200 − screenY, render Z = −screenX.
             float sx = (float)psp.Sx, sy = (float)(psp.Sy + shift);
             // Turn the relief slightly around the middle of the picture so its depth shows.
-            var mdl = g.Model;
-            float lc = mdl.L0 + mdl.Nl * mdl.Cell / 2, zc = mdl.Z0 + mdl.Nz * mdl.Cell / 2;
+            var mesh = g.Mesh(0);
+            float lc = (mesh.Min.Y + mesh.Max.Y) / 2, zc = (mesh.Min.Z + mesh.Max.Z) / 2;
             var toCenter = Raymath.MatrixTranslate(0, -zc, lc);
             var turn = Raymath.MatrixMultiply(Raymath.MatrixRotateY(0.20f), Raymath.MatrixRotateZ(-0.09f));
             var back = Raymath.MatrixTranslate(0, zc, -lc);
             var mm = Raymath.MatrixMultiply(Raymath.MatrixMultiply(Raymath.MatrixMultiply(toCenter, turn), back), Raymath.MatrixTranslate(0, 200 - sy, -sx));
             M(_model, "mvp", Raymath.MatrixMultiply(mm, vp));
             M(_model, "matModel", mm);
-            F3(_model, "origin", g.Model.Origin); F(_model, "cellSize", g.Model.Cell); F3(_model, "offset", Vector3.Zero);
+            F3(_model, "origin", mesh.Origin); F(_model, "cellSize", mesh.Cell); F3(_model, "offset", Vector3.Zero);
             double level = p.Mo?.Sector.LightLevel ?? 160;
             F(_model, "level", (float)Math.Min(255, level + 40));
             F(_model, "fullBright", psp.State.Bright ? 1 : 0);
             F(_model, "fuzz", p.Powers[(int)PowerType.Invisibility] > 4 * 32 || (p.Powers[(int)PowerType.Invisibility] & 8) != 0 ? 1 : 0);
             F(_model, "forceSharp", 1);
-            g.Vao.Draw();
+            g.Vao(0).Draw();
         }
         Rlgl.DisableShader();
         Rlgl.EnableColorBlend();
@@ -534,6 +615,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     {
         _vbo.Dispose();
         _models.Dispose();
+        _creatures.Dispose();
         _logoVao?.Dispose();
         foreach (var t in _patchTex.Values) Raylib.UnloadTexture(t);
         if (_rtW > 0) { Raylib.UnloadRenderTexture(_sceneRt); Raylib.UnloadRenderTexture(_weaponRt); }

@@ -264,19 +264,21 @@ uniform float level;        // sector light of the thing
 uniform float fullBright;
 uniform float fuzz;
 uniform float forceSharp;
+uniform vec4 tint;          // blood on corpses: colour, amount
 " + LightCommon + @"
 float hash(vec2 p) { return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
 void main() {
     float dist = length(vWorld - camPos);
-    float lv = level + extraLight;
-    if (vN < 2) lv += 8.0; else if (vN == 3) lv -= 24.0;
-    float b = doomLight(clamp(lv, 0.0, 255.0), dist);
+    float b = doomLight(clamp(level + extraLight, 0.0, 255.0), dist);
     if (lightAmp > 0.5 || fullBright > 0.5) b = 1.0;
     vec3 nrm = normalize(mat3(matModel) * NN[vN]);
-    float shade = vN == 2 ? 1.0 : vN == 3 ? 0.7 : 0.9;
-    vec3 c = vColor * (b * vAo * shade + dynamicLight(vWorld, nrm));
+    float key = 0.8 + 0.26 * dot(nrm, vec3(0.33, 0.85, 0.41));
+    vec3 col = vColor;
+    if (tint.a > 0.0) col = mix(col, tint.rgb * (0.35 + dot(col, vec3(0.5, 0.3, 0.2))), tint.a);
+    vec3 c = col * (b * vAo * key + dynamicLight(vWorld, nrm));
+    if ((vFlags & 1) != 0) c = max(c, col * 1.05);
     if (fuzz > 0.5) {
-        // Doom's spectre shimmer: a sparse, darkened, flickering cloud.
+        // Spectre shimmer: a sparse, darkened, flickering cloud.
         if (hash(floor(gl_FragCoord.xy / 2.0) + floor(time * 30.0)) < 0.45) discard;
         c = c * 0.25;
     }
