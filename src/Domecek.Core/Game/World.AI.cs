@@ -194,13 +194,16 @@ public sealed partial class World
     {
         var t = mo.Target;
         if (mo.AiSlot == int.MinValue) AssignSlot(mo);
-        if (mo.DodgeTics > 0) mo.DodgeTics--;
 
-        // 1) Dodge a missile that is about to hit us.
-        if (Tactics >= 3 && mo.DodgeTics == 0 && TryDodge(mo)) return;
-
-        // 2) Keep walking in the chosen direction for a while (Doom's movecount).
+        // 1) Keep walking in the chosen direction for a while (Doom's movecount).
         if (--mo.MoveCount >= 0 && mo.MoveDir != DirNone && MonsterMove(mo)) return;
+
+        // 2) An arch-vile goes for the nearest corpse it can raise before anything else.
+        if (mo.Info.Heal != null && FindCorpse(mo) is Mobj corpse)
+        {
+            if (!WalkToward(mo, AngleToDir(PointToAngle(mo.X, mo.Y, corpse.X, corpse.Y)))) NewChaseDir(mo);
+            return;
+        }
 
         // 3) Decide where to go.
         bool sees = mo.SightTic == LevelTime ? mo.SawTarget : (mo.SawTarget = CheckSight(mo, t));
@@ -240,6 +243,19 @@ public sealed partial class World
         }
         else dir = AngleToDir(PointToAngle(mo.X, mo.Y, gx, gy));
         if (!WalkToward(mo, dir)) NewChaseDir(mo);
+    }
+
+    private Mobj FindCorpse(Mobj mo)
+    {
+        Mobj best = null; double bd = 640;
+        foreach (var c in Mobjs)
+        {
+            if (c.Removed || !c.Is(MF.Corpse) || c.Tics != -1 || c.Info.Raise == null) continue;
+            double d = Dist(c, mo);
+            if (d >= bd || !CheckSight(mo, c)) continue;
+            bd = d; best = c;
+        }
+        return best;
     }
 
     private static int AngleToDir(double a)
@@ -304,11 +320,20 @@ public sealed partial class World
             int chance = Tactics >= 4 ? 200 : 140;
             mo.DodgeTics = 18;
             if (P_Random() >= chance) return false;
-            // Step away from the projectile's path.
+            // Step away from the projectile's path; if that side is blocked, the other one.
             double side = (cx * -vy + cy * vx) > 0 ? -1 : 1;
-            double ang = Math.Atan2(vy, vx) + side * Math.PI / 2;
-            if (miss < 1) ang = Math.Atan2(vy, vx) + (P_Random() < 128 ? 1 : -1) * Math.PI / 2;
-            if (WalkToward(mo, AngleToDir(ang))) { mo.MoveCount = 4; return true; }
+            if (miss < 1) side = P_Random() < 128 ? 1 : -1;
+            double along = Math.Atan2(vy, vx);
+            foreach (double sgn in new[] { side, -side })
+            {
+                int dir = AngleToDir(along + sgn * Math.PI / 2);
+                mo.MoveDir = dir;
+                if (MonsterMove(mo)) { mo.MoveCount = 5; return true; }
+                // Diagonally back and away also takes it out of the line.
+                mo.MoveDir = AngleToDir(along + sgn * Math.PI * 0.75);
+                if (MonsterMove(mo)) { mo.MoveCount = 5; return true; }
+            }
+            mo.MoveDir = DirNone;
             return false;
         }
         return false;

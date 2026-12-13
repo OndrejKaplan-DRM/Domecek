@@ -1,48 +1,95 @@
-# CsDoom
+# Domeček
 
-Klon enginu DOOM v C# (.NET 8). Čte originální datové soubory WAD a hraje DOOM, The Ultimate DOOM
-i DOOM II: BSP softwarový renderer 320×200 (volitelně ×2–×4), 35 tiků za sekundu, všechna monstra
-včetně archvila, zbraně včetně super brokovnice, dveře, výtahy, spínače, teleporty, tajné místnosti,
-ukládání hry a hudba přes FM syntézu ve stylu čipu OPL2 (AdLib/Sound Blaster).
+Voxelová 3D střílečka v C# (.NET 8) postavená na levelech DOOMu. Z původní hry zůstaly
+**mapy, textury, sprity, zvuky a pravidla hry** ze souborů WAD. Vykreslování, modely, pohyb,
+umělá inteligence nepřátel a hudba jsou nové.
 
-Grafiku, mapy, zvuky a hudbu engine nebere ze sebe, ale z WADu. Součástí balíku jsou
-**Freedoom Phase 1 a Phase 2** (`wad/freedoom1.wad`, `wad/freedoom2.wad`, licence BSD), takže hra běží hned.
-Kdo má originální `doom1.wad`, `doom.wad` nebo `doom2.wad`, dá ho vedle `CsDoom.exe` nebo do složky `wad`.
-Když engine najde víc her, nabídne po spuštění výběr.
+* **Voxelový svět.** Každá mapa se při načtení převede na skutečné 3D z kostek o hraně 4 jednotky.
+  To je dvojnásobné rozlišení originálu v každé ose (mapy DOOMu stojí na mřížce 8 jednotek), takže
+  textura 64×64 má 16×16 voxelů. Zdi mají reliéf −3 až +3 voxely podle druhu materiálu: kámen,
+  cihly a skála víc, technika a kov méně, dveře skoro vůbec, drsné podlahy ±1. Rohy mají ambientní
+  zastínění. Kam vede obloha, je obloha (jako v originále).
+* **Pohled nahoru a dolů, skok, přikrčení.** Míří se tam, kam se díváš, jen s úzkou pomocí
+  (±4°). Rakety a plasma letí pod úhlem pohledu. Skok vynese asi 28 jednotek. Přikrčený hráč
+  je vysoký 32 jednotek, takže projde i nízkými otvory, a pod nízkým stropem nevstane.
+* **3D voxeloví nepřátelé a předměty.** Modely se vyřezávají přímo ze spritů WADu:
+  * Monstra kreslená z 8 úhlů vznikají jako průnik jejich obrysů ze všech stran (visual hull).
+  * Válcové dekorace (sudy, sloupy, lampy) vznikají otočením obrysu na soustruhu.
+  * Předměty, mrtvoly a ostatní dekorace jsou nafouknuté jako polštář.
+  * Zbraň v ruce je jemný reliéf v rozlišení spritu.
+
+  Funguje to s Freedoomem, originálem i s PWADy s vlastní grafikou. Projektily, výbuchy a efekty
+  zůstávají ploché sprity se světlem.
+* **Světlo a ostření.** Úbytek světla se vzdáleností je jako v DOOMu, světlo sektorů bliká.
+  Až 16 dynamických světel dávají rakety, plasma, ohnivé koule, výbuchy, louče, lampy a záblesk
+  výstřelu. Velmi vzdálené a velmi blízké věci se jemně rozmazávají jako při skutečném ostření
+  (hloubka ostrosti, dá se vypnout). Zásah, bonus a radiační oblek tónují obraz, nesmrtelnost dává
+  inverzní šedou.
+* **Chytřejší nepřátelé (přepínatelné).**
+  * **Cesta:** hledají cestu přes otvory v mapě, umí projít dveřmi a po schodech.
+  * **Varování:** kdo hráče uvidí, probudí sousedy.
+  * **Obklíčení:** každý si drží vlastní úhel a vzdálenost kolem hráče.
+  * **Pohyb v boji:** po výstřelu uskočí do strany, nestřílí, když mu stojí v cestě spojenec,
+    a zraněný si drží odstup.
+  * **Úhyby:** na vyšších obtížnostech uhýbají raketám a plasmě.
+
+  Vše je deterministické a přežije uložení i načtení. V menu se dá vrátit původní chování
+  („Smart monsters: OFF“).
+* **Hudba.** Vylepšila jsem FM syntézu z původní hry:
+  * nové syntetizované bicí (kopák, virbl, hi-hat, činely, tomy),
+  * stereo rozložení nástrojů, chorus, malý hall a jemný limiter.
+
+  Hudbu ze Suno (nebo jinou) stačí dát do složky `music/` vedle hry, viz níže.
+* **Ukládání.** Stav hry se ukládá celý, včetně pohledu, přikrčení a taktiky monster (formát 2).
+  Načtená hra pokračuje přesně stejně jako uložená, ověřuje to test.
+
+Součástí balíku jsou **Freedoom Phase 1 a Phase 2** (`wad/`, licence BSD), takže hra běží hned.
+Originální `doom1.wad`, `doom.wad` nebo `doom2.wad` stačí dát vedle `Domecek.exe` nebo do složky `wad`.
+Když hra najde víc her, nabídne po spuštění výběr.
 
 ## Spuštění
 
-Windows: rozbalit a spustit `CsDoom.exe` (.NET instalovat není potřeba).
+Windows: rozbalit a spustit `Domecek.exe` (.NET instalovat není potřeba). Grafická karta musí umět OpenGL 3.3.
 
 ```
-CsDoom.exe [-iwad soubor.wad] [-file pwad.wad] [-warp E1M1 | -warp 1 1] [-skill 1..5] [-scale 1..4] [-window 1280x960]
+Domecek.exe [-iwad soubor.wad] [-file pwad.wad] [-warp E1M1 | -warp 1 1] [-skill 1..5] [-window 1600x900] [-fps]
 ```
 
-`-scale 2` (výchozí) renderuje 640×400, `-scale 1` přesně jako originál 320×200.
-Obraz se vždy zobrazí v poměru 4:3, jak ho lidé viděli na CRT monitorech.
+Načtení mapy (převod na voxely a stavba meshů) trvá podle velikosti 1–3 s.
 
 ## Ovládání
 
 | Akce | Klávesy |
 |---|---|
-| Pohyb | W/S nebo šipky ↑/↓, úkroky A/D (Alt + ←/→) |
-| Otáčení | myš nebo šipky ←/→ |
-| Střelba | levé tlačítko myši nebo Ctrl |
-| Použít (dveře, spínače) | mezerník, E nebo pravé tlačítko myši |
+| Pohyb | W/S, úkroky A/D (nebo šipky, Alt + ←/→ úkrok) |
+| Rozhlížení | myš (nahoru/dolů lze vypnout v Options), PageUp/PageDown, srovnat pohled: End nebo prostřední tlačítko |
+| Střelba | levé tlačítko myši nebo pravý Ctrl |
+| Použít (dveře, spínače) | E, F nebo pravé tlačítko myši |
+| Skok | mezerník |
+| Přikrčit se | C nebo levý Ctrl (držet; v Options lze přepnout na „Crouch toggle“) |
 | Zbraně | 1–7, kolečko myši |
 | Běh | „Always run“ je zapnutý; Shift ho dočasně obrátí |
 | Mapa | Tab, zoom +/- |
 | Menu / pauza | Esc |
-| Uložit / načíst (menu se 6 sloty) | F2 / F3 |
+| Uložit / načíst (6 slotů) | F2 / F3 |
 | Rychlé uložení / načtení | F6 / F9 |
 | Celá obrazovka | F11 nebo Alt+Enter |
 | Snímek obrazovky | F12 |
 
 Klasické cheaty fungují: `iddqd`, `idkfa`, `idfa`, `idclip`, `iddt`, `idclev11`.
 
-Uložené hry jsou v `%APPDATA%\CsDoom\saves`. Uložení obsahuje celý stav úrovně včetně generátoru
-náhody, takže načtená hra pokračuje přesně stejně jako původní (ověřuje to test).
-Hlasitost zvuků i hudby, rychlost myši, status bar a „always run“ jsou v menu Options.
+**Options:** hlasitost zvuků a hudby, rychlost myši, pohled myší nahoru/dolů, invertovaná myš,
+always run, přepínání přikrčení, HUD (moderní / klasický status bar / žádný), zorné pole
+(70–120°), hloubka ostrosti, rozlišení vykreslování (25–100 % kvůli slabším grafikám),
+chytřejší monstra. Nastavení se ukládá do `settings.ini` vedle uložených her
+(`%APPDATA%\Domecek`).
+
+## Vlastní hudba (Suno)
+
+Do složky `music` vedle `Domecek.exe` dej nahrávky pojmenované podle hudebního lumpu originálu,
+třeba `D_E1M1.ogg`, `D_INTRO.mp3`, `D_RUNNIN.ogg` (MAP01) nebo `D_INTER.ogg` (mezihra).
+Předpona `D_` se může vynechat. Formáty jsou ogg, mp3, wav, flac a qoa. Nahrávka hraje ve smyčce
+místo syntezátoru; kde nahrávka chybí, hraje syntezátor. Seznam názvů je v `music/README.txt`.
 
 ## Sestavení
 
@@ -50,77 +97,80 @@ Potřeba je .NET 8 SDK.
 
 ```
 dotnet build -c Release
-dotnet run --project src/CsDoom.Desktop -c Release
+dotnet run --project src/Domecek.Desktop -c Release
 ```
 
-Samostatné exe pro Windows (lze sestavit i z Linuxu):
+Samostatný exe pro Windows (lze sestavit i na Linuxu):
 
 ```
-dotnet publish src/CsDoom.Desktop -c Release -r win-x64 --self-contained true ^
-  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true ^
-  -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish/win-x64
+dotnet publish src/Domecek.Desktop -c Release -r win-x64 --self-contained true \
+  -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o publish/win-x64
 ```
 
-## Testy bez okna
+GitHub Actions (`.github/workflows/build.yml`) na Windows sestaví hru, spustí testy pro Doom
+i Doom II a nahraje hotový `Domecek-win-x64` jako artefakt.
 
-`tools/CsDoom.Headless` spustí engine bez grafického okna, vyrenderuje snímky do PNG
-a projde herní scénáře (Freedoom 1: 30 testů, Freedoom 2: 39 testů): načtení všech map, chůze
-s kolizemi, dveře, výtah, souboj, útok impa, raketa, exit a další mapa, sprite pro každý snímek
-každé věci, uložení a načtení s bitově shodným pokračováním 20 s hry, poškozený save,
-hudba (parser MUS, výška tónu, úroveň a rychlost syntézy) a pro Doom II archvile oživující mrtvolu,
-naváděné střely revenanta, pain elemental, mancubus, chaingunner, super brokovnice a spouštěč MAP07.
+## Testy
+
+Testy běží bez okna i bez grafické karty, proto fungují i v CI:
 
 ```
-dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom1.wad out
-dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom2.wad out2
-dotnet run --project tools/CsDoom.Headless -c Release -- render wad/freedoom1.wad E1M1 out 2
+dotnet run --project tools/Domecek.Headless -c Release -- test wad/freedoom1.wad test-out
+dotnet run --project tools/Domecek.Headless -c Release -- test wad/freedoom2.wad test-out2
 ```
 
-Stejné testy běží v GitHub Actions na Windows (`.github/workflows/build.yml`), který
-zároveň vyrobí stažitelný balík `CsDoom-win-x64`.
+Ověřují tyto oblasti:
 
-## Struktura
+* **Původní pravidla:** dveře, výtahy, souboje, výstupní spínač, ukládání a načítání, hudbu.
+* **Voxelový svět:**
+  * všechny mapy jdou převést;
+  * hráč i věci stojí ve volném prostoru;
+  * reliéf nepřesáhne 3 voxely;
+  * pohyblivé sektory mají desky;
+  * ořezávání podle viditelnosti nikdy neschová nic, co paprsek z oka skutečně vidí.
+* **Modely:** všechny snímky všech věcí se dají postavit.
+* **Ovládání:** skok, přikrčení, míření pohledem, rakety pod úhlem.
+* **Nepřátelé:** hledají cestu, budí sousedy, drží palbu kvůli spojencům a uhýbají raketám.
+  Testy to vždy srovnávají s původní AI.
+* **Hudba:** bicí, šířka sterea, žádné přebuzení.
+
+Obrázky z testů vykresluje CPU raycaster nad stejnými voxely. Nástroj umí i další příkazy:
 
 ```
-src/CsDoom.Core/            engine bez závislostí (lze testovat headless)
-  Wad/WadFile.cs            čtení IWAD/PWAD, přepis lumpů pozdějšími soubory
-  Graphics/                 paleta a colormapy, formát patch, textury, flaty, sprity, animace
-  Map/                      typy mapy (vertexy, čáry, sektory, segy, BSP uzly), načtení, blockmap, REJECT
-  Render/                   softwarový renderer: BSP průchod, stěny, podlahy, nebe, sprity, zbraň
-  Game/                     simulace 35 Hz
-    World.cs                smyčka, spawn, stavové automaty
-    World.Movement.cs       kolize přes blockmap, schody, sklouzávání po zdech, drcení
-    World.Combat.cs         hitscan s automatickým mířením, viditelnost, poškození, výbuchy, střely
-    World.Monsters.cs       AI: hledání hráče, hluk, pohyb v 8 směrech, útoky, bossové
-    World.Specials.cs       speciální čáry a sektory: dveře, výtahy, podlahy, stropy, světla, spínače, teleport
-    World.Player.cs         pohyb hráče, kývání pohledu, zbraně, sbírání předmětů
-    World.Doom2.cs          chování monster Doomu II (archvile, revenant, mancubus, pain elemental, Icon of Sin…)
-    World.Save.cs           uložení a obnova celého stavu úrovně
-    SaveRegistry.cs         stabilní číslování typů věcí a animačních stavů pro uložené hry
-    Movers.cs               myslitelé pro dveře, výtahy, podlahy, stropy a světelné efekty
-    ThingDefs.cs            tabulka věcí Doomu (sprity, sekvence, rozměry, příznaky)
-    ThingDefs.Doom2.cs      věci Doomu II
-    WeaponDefs.cs           animace zbraní
-  Audio/SoundMixer.cs       dekódování DMX zvuků, 16kanálový mixér s pozičním zvukem
-  Audio/MusicScore.cs       čtení hudby ve formátu MUS (originál) i MIDI (Freedoom)
-  Audio/OplSynth.cs         banka nástrojů GENMIDI a FM syntéza ve stylu OPL2 (18 hlasů)
-  Hud/                      status bar, automapa, kreslení textu a obrázků
-  GameSession.cs, Menu.cs   menu, postup mapami, mezihra, záblesky palety, cheaty
-src/CsDoom.Desktop/         okno, vstup a zvuk přes Raylib-cs
-tools/CsDoom.Headless/      PNG snímky a scénářové testy
-wad/                        Freedoom Phase 1 a 2 + licence
+Domecek.Headless voxels wad/freedoom1.wad E1M1 out      statistiky, řez mapou, náhledy
+Domecek.Headless models wad/freedoom1.wad out           arch modelů ze čtyř stran
 ```
 
-## Co zatím chybí (další iterace)
+Hra sama umí sérii snímků bez hráče: `Domecek -autoshots složka` (titulek, pohledy, přikrčení,
+menu, monstrum, raketa, dveře).
 
-- závěrečné texty epizod a animovaná mapa mezihry (WIMAP)
-- psaní vlastního názvu uložené pozice (zatím mapa, čas a datum)
-- přesná replika náhodného generátoru a dem (.lmp) a respawn monster na Nightmare
-- cycle-exact emulace OPL3 (současná syntéza je věrná aproximace, ne emulace čipu)
+## Jak je to uvnitř
+
+| Část | Soubory |
+|---|---|
+| WAD, palety, textury, sprity, mapy | `src/Domecek.Core/Wad`, `Graphics`, `Map` |
+| Pravidla hry (35 tiků/s), fyzika sektorů, skok, přikrčení, míření | `src/Domecek.Core/Game` |
+| Taktika monster | `src/Domecek.Core/Game/World.AI.cs` |
+| Materiály a reliéf, voxelizace, pohyblivé desky, meshování, ořez portály | `src/Domecek.Core/Voxel` |
+| Modely ze spritů, logo | `src/Domecek.Core/Voxel/ModelBuilder.cs` |
+| Hudba: OPL syntéza, bicí, efekty | `src/Domecek.Core/Audio` |
+| Menu, HUD, mapa, ukládání | `src/Domecek.Core/GameSession.cs`, `Menu.cs`, `Hud/` |
+| Okno, vstup, zvuk, nahraná hudba | `src/Domecek.Desktop` |
+| GPU: instancované stěny, shadery, světla, hloubka ostrosti | `src/Domecek.Desktop/Render` |
+
+Technické podrobnosti:
+
+* Kolize a pohyb zůstávají po sektorech jako v DOOMu, takže mapy se hrají tak, jak byly
+  navržené. Voxely jsou jejich věrná 3D podoba.
+* Každá stěna voxelu je na GPU jen 16 bajtů. Vertex shader z nich staví trojúhelníky
+  (instancing). E1M1 má asi 1,7 milionu stěn a zabere 26 MB.
+* Kreslí se jen to, co je vidět skrz otvory od hráče (portály) a co leží v zorném poli.
+  Celé skupiny stěn otočené od kamery se přeskakují.
+* Dveře, výtahy a drtiče jsou samostatné desky, které se posouvají. Spínače a změny textur
+  přestaví jen dotčené kusy.
+* Animované textury se mění v tabulce materiálů na GPU bez přestavby.
 
 ## Licence
 
-Kód: MIT (viz `LICENSE`). Engine je napsán nově podle popisu chování původní hry,
-nevychází z GPL zdrojového kódu id Software.
-Freedoom: BSD licence, viz `wad/FREEDOOM-COPYING.txt`.
-DOOM je ochranná známka id Software; originální WADy nejsou součástí projektu.
+Kód: MIT (viz `LICENSE`). Freedoom: BSD (viz `wad/FREEDOOM-COPYING.txt`).
+DOOM je ochranná známka id Software; Domeček s ní není spojen. Originální WADy se nepřikládají.

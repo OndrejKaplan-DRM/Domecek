@@ -34,6 +34,9 @@ switch (args[0])
         return Tests.Run(wad, args.Length > 2 ? args[2] : null);
     case "voxels":
         return VoxelTests.Report(wad, args[2], args.Length > 3 ? args[3] : null);
+    case "music":
+        MusicTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args.Length > 2 ? args[2] : null);
+        return 0;
     case "test3d":
         Tests3D.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args[2]);
         return 0;

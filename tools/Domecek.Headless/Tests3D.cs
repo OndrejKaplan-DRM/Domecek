@@ -107,10 +107,14 @@ public static class Tests3D
         check(rocket != null && Math.Abs(speed - 20) < 0.5 && Math.Abs(up - 0.2) < 0.05, "free look: rockets fly up at the view angle at full speed", $"speed {speed:0.0}, angle {up:0.00}");
     }
 
-    /// <summary>Monsters that cannot see the player: how many get close within 25 s, with and without the new navigation.</summary>
+    /// <summary>
+    /// Monsters that start out of sight: how many find a way to see the player within 40 s, and how
+    /// fast — with and without the new navigation. (Getting close is not the measure: gunners now
+    /// stop at their preferred range.)
+    /// </summary>
     static void Navigation(WadFile wad, Action<bool, string, string> check, string map)
     {
-        int Reached(bool smart, out int tried, out double gained)
+        int Found(bool smart, out int tried, out double avgSeconds)
         {
             var s = Start(wad, map, Skill.Medium, smart);
             var w = s.World; var me = s.Player.Mo;
@@ -120,22 +124,21 @@ public static class Tests3D
                                     && !w.CheckSight(m, me) && m.Sector != me.Sector && w.NavGoal(m, me, out _, out _)).Take(10).ToList();
             tried = far.Count;
             foreach (var m in far) { m.Target = me; m.Flags &= ~MF.Ambush; w.SetState(m, m.Info.See); }
-            // Others stay asleep so they do not get in the way.
-            foreach (var m in w.Mobjs) if (m.Is(MF.CountKill) && !far.Contains(m)) { m.Removed = true; }
-            var best = far.ToDictionary(m => m, m => World.Dist(m, me));
-            for (int t = 0; t < 35 * 40; t++)
+            foreach (var m in w.Mobjs) if (m.Is(MF.CountKill) && !far.Contains(m)) m.Removed = true;
+            var seenAt = new Dictionary<Mobj, int>();
+            for (int t = 0; t < 35 * 40 && seenAt.Count < far.Count; t++)
             {
                 s.Tick(new TicCmd());
-                foreach (var m in far) if (!m.Removed) best[m] = Math.Min(best[m], World.Dist(m, me));
+                foreach (var m in far) if (!m.Removed && !seenAt.ContainsKey(m) && w.CheckSight(m, me)) seenAt[m] = t;
             }
+            avgSeconds = far.Count == 0 ? 0 : far.Average(m => seenAt.TryGetValue(m, out int t) ? t / 35.0 : 40);
             if (Environment.GetEnvironmentVariable("DOMECEK_DEBUG") == "1")
-                foreach (var m in far) Console.WriteLine($"  {(smart ? "smart" : "classic")} {m.Info.Name} from sector {m.SpawnPoint.X},{m.SpawnPoint.Y} now {m.X:0},{m.Y:0} sector {m.Sector.Index}, best {best[m]:0}, health {m.Health}");
-            gained = far.Sum(m => World.Dist(m.SpawnPoint.X - me.X, m.SpawnPoint.Y - me.Y) - best[m]);
-            return best.Values.Count(d => d < 200);
+                foreach (var m in far) Console.WriteLine($"  {(smart ? "smart" : "classic")} {m.Info.Name} from {m.SpawnPoint.X},{m.SpawnPoint.Y}: {(seenAt.TryGetValue(m, out int t2) ? $"in sight after {t2 / 35.0:0.0} s" : "never")}");
+            return seenAt.Count;
         }
-        int smartN = Reached(true, out int tried, out double gainSmart), classicN = Reached(false, out _, out double gainClassic);
-        check(tried > 0 && smartN >= classicN && gainSmart > gainClassic * 1.2, "smart monsters find their way to the player (doors, corridors, steps)",
-            $"{smartN}/{tried} reach the player in 40 s, distance gained {gainSmart:0} (original AI: {classicN}/{tried}, {gainClassic:0})");
+        int smartN = Found(true, out int tried, out double smartT), classicN = Found(false, out _, out double classicT);
+        check(tried > 0 && smartN >= classicN && smartT <= classicT + 0.5, "smart monsters find their way to the player (doors, corridors, steps)",
+            $"{smartN}/{tried} get the player in sight, on average after {smartT:0.0} s (original AI: {classicN}/{tried}, {classicT:0.0} s)");
     }
 
     /// <summary>When one monster spots the player, idle monsters near it wake up too.</summary>
@@ -194,11 +197,21 @@ public static class Tests3D
                 for (int t = 0; t < 6; t++) s.Tick(new TicCmd());
                 me.Angle = World.PointToAngle(me.X, me.Y, imp.X, imp.Y);
                 int h0 = imp.Health;
-                for (int t = 0; t < 40; t++) s.Tick(new TicCmd { Attack = t < 2, AngleTurn = 0 });
+                // A direct hit is the rocket touching the imp (splash damage from a wall behind it is not).
+                var before = new HashSet<Mobj>(w.Mobjs);
+                Mobj rocket = null;
+                double closest = double.MaxValue;
+                for (int t = 0; t < 40; t++)
+                {
+                    s.Tick(new TicCmd { Attack = t < 2, AngleTurn = 0 });
+                    rocket ??= w.Mobjs.FirstOrDefault(m => m.Info == ThingDefs.Rocket && !before.Contains(m));
+                    if (rocket != null && !rocket.Removed) closest = Math.Min(closest, World.Dist(rocket, imp));
+                }
                 shots++;
+                bool direct = closest <= imp.Radius + ThingDefs.Rocket.Radius + 2;
                 if (Environment.GetEnvironmentVariable("DOMECEK_DEBUG") == "1")
-                    Console.WriteLine($"  {(smart ? "smart" : "classic")} trial {trial}: imp health {h0} → {imp.Health}");
-                if (imp.Health <= h0 - 40) hits++;
+                    Console.WriteLine($"  {(smart ? "smart" : "classic")} trial {trial}: closest {closest:0}, imp health {h0} → {imp.Health}");
+                if (direct) hits++;
             }
             return hits;
         }

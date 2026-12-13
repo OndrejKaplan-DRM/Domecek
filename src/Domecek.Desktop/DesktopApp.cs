@@ -226,6 +226,7 @@ public sealed class DesktopApp : IDisposable
         {
             double a = best.Angle + tryA * Math.PI / 4;
             double x = best.X + Math.Cos(a) * dist, y = best.Y + Math.Sin(a) * dist;
+            if (!InsideSector(w.Level.SectorAt(x, y), x, y)) continue;
             if (!w.TeleportMove(me, x, y)) continue;
             me.Z = me.FloorZ;
             if (!w.CheckSight(me, best)) continue;
@@ -235,6 +236,18 @@ public sealed class DesktopApp : IDisposable
             _s.Player.Pitch = Math.Atan2(best.Z + best.Height * 0.5 - _s.Player.ViewZ, dist) * 0.8;
             return;
         }
+    }
+
+    /// <summary>Point-in-polygon test (the BSP alone also answers for points outside the map).</summary>
+    private static bool InsideSector(Map.Sector s, double x, double y)
+    {
+        bool inside = false;
+        foreach (var l in s.Lines)
+        {
+            double x1 = l.V1.X, y1 = l.V1.Y, x2 = l.V2.X, y2 = l.V2.Y;
+            if ((y1 > y) != (y2 > y) && x < x1 + (y - y1) * (x2 - x1) / (y2 - y1)) inside = !inside;
+        }
+        return inside;
     }
 
     private void FaceDoor()

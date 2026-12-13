@@ -16,6 +16,68 @@ internal static class MusicTests
         MusParser(check);
         SingleNotePitch(bank, check);
         RenderSong(wad, bank, check, outDir);
+        Polish(wad, bank, check, outDir);
+    }
+
+    static float[] Render(MusicPlayer mp, int seconds)
+    {
+        int rate = SoundMixer.OutputRate;
+        var buf = new float[rate * seconds * 2];
+        var block = new float[1024 * 2];
+        for (int pos = 0; pos < rate * seconds; pos += 1024)
+        {
+            Array.Clear(block);
+            int frames = Math.Min(1024, rate * seconds - pos);
+            mp.Render(block, frames, 0.6f);
+            Array.Copy(block, 0, buf, pos * 2, frames * 2);
+        }
+        return buf;
+    }
+
+    /// <summary>Domeček's music polish: real drums, a wider stereo image, still no clipping.</summary>
+    static void Polish(WadFile wad, GenMidiBank bank, Doom2Tests.CheckFn check, string outDir)
+    {
+        int rate = SoundMixer.OutputRate;
+        var drums = new MusicScore();
+        double t = 0;
+        foreach (int note in new[] { 36, 42, 38, 42, 36, 46, 38, 49, 41, 45, 48, 51 }) { drums.Events.Add(new MusicEvent(t, MusicEventType.NoteOn, 9, note, 110)); t += 0.25; }
+        drums.Length = t + 1;
+        var mp = new MusicPlayer(bank, rate) { Enhanced = true };
+        mp.Play(drums, "drums", false);
+        var d = Render(mp, 4);
+        double sum = 0; foreach (float v in d) sum += v * v;
+        double rmsDb = 20 * Math.Log10(Math.Sqrt(sum / d.Length) + 1e-12);
+        // Kick drum energy: 40–90 Hz in the first 0.2 s.
+        double low = Band(d, rate, 0, (int)(rate * 0.2), 40, 90), high = Band(d, rate, (int)(rate * 0.25), (int)(rate * 0.3), 5000, 9000);
+        check(rmsDb > -40 && low > 0 && high > 0, "drum kit: kick, snare, hi-hats and cymbals are synthesised", $"RMS {rmsDb:0.0} dBFS, kick band {10 * Math.Log10(low + 1e-12):0} dB, hat band {10 * Math.Log10(high + 1e-12):0} dB");
+
+        string lump = wad.Has("D_E1M1") ? "D_E1M1" : "D_RUNNIN";
+        var score = MusicScore.Load(wad.TryGet(lump));
+        double Corr(bool enhanced, out float peak, out float[] buf)
+        {
+            var p = new MusicPlayer(bank, rate) { Enhanced = enhanced };
+            p.Play(score, lump, true);
+            buf = Render(p, 20);
+            double sl = 0, sr = 0, slr = 0; peak = 0;
+            for (int i = 0; i < buf.Length; i += 2) { sl += buf[i] * buf[i]; sr += buf[i + 1] * buf[i + 1]; slr += buf[i] * buf[i + 1]; peak = Math.Max(peak, Math.Max(Math.Abs(buf[i]), Math.Abs(buf[i + 1]))); }
+            return slr / Math.Sqrt(sl * sr + 1e-12);
+        }
+        double plain = Corr(false, out _, out _), rich = Corr(true, out float pk, out var richBuf);
+        check(rich < plain - 0.01 && pk < 1f, $"{lump} with chorus, reverb and spread is wider in stereo and never clips",
+            $"L/R correlation {rich:0.000} (plain synth {plain:0.000}), peak {pk:0.00}");
+        if (outDir != null) WriteWav(Path.Combine(outDir, lump + "_domecek.wav"), richBuf, rate);
+    }
+
+    static double Band(float[] buf, int rate, int from, int to, double f0, double f1)
+    {
+        double total = 0;
+        for (double f = f0; f <= f1; f += (f1 - f0) / 8)
+        {
+            double re = 0, im = 0, w = 2 * Math.PI * f / rate;
+            for (int i = from; i < to; i++) { double v = buf[i * 2] + buf[i * 2 + 1]; re += v * Math.Cos(w * i); im += v * Math.Sin(w * i); }
+            total += (re * re + im * im) / ((to - from) * (double)(to - from));
+        }
+        return total;
     }
 
     /// <summary>A hand-made MUS score: two notes on channel 0, one drum hit, then score end.</summary>

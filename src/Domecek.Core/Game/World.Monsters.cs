@@ -104,6 +104,13 @@ public sealed partial class World
             return;
         }
 
+        // Seeing a rocket coming matters more than firing back.
+        if (SmartAI && Tactics >= 3)
+        {
+            if (mo.DodgeTics > 0) mo.DodgeTics--;
+            else if (TryDodge(mo)) return;
+        }
+
         if (mo.Is(MF.JustAttacked))
         {
             mo.Flags &= ~MF.JustAttacked;
