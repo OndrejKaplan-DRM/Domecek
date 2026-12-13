@@ -81,11 +81,18 @@ internal sealed unsafe class SceneRenderer : IDisposable
         _vbo = new SurfaceVbo(_world);
         _noiseTex = Gpu.Texture(MakeNoise(), 256, 256);
         _models = new ModelCache(s.Sprites, _pal);
-        _logoModel = ModelBuilder.Logo(2);
     }
 
-    private VoxelModel _logoModel;
+    private VoxelMesh _logoMesh;
     private FaceVao _logoVao;
+
+    /// <summary>The title logo (voxelised from the interface's display font).</summary>
+    public void SetLogo(VoxelMesh m)
+    {
+        _logoVao?.Dispose();
+        _logoMesh = m;
+        _logoVao = m == null ? null : new FaceVao(m.Faces);
+    }
 
     private static Shader Load(string vs, string fs)
     {
@@ -373,6 +380,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         M(_world, "mvp", vp);
         Common(_world, eye, player);
         F2(_world, "atlasSize", new Vector2(_surfAtlas.Width, _surfAtlas.Height));
+        F(_world, "maxSteps", _s.SurfaceDetail switch { 0 => 0, 1 => 16, _ => 40 });
         Gpu.Bind(0, _surfTex);
         Gpu.Bind(1, _noiseTex);
         _vbo.Draw();
@@ -543,7 +551,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     /// <summary>The title logo floats in front of the attract camera, above the world (own pass, no depth clash).</summary>
     private void DrawLogo(float vfov)
     {
-        _logoVao ??= new FaceVao(_logoModel.Faces);
+        if (_logoVao == null) return;
         var cam = new Camera3D(new Vector3(0, 0, 0), new Vector3(1, 0, 0), Vector3.UnitY, vfov, CameraProjection.Perspective);
         Rlgl.SetClipPlanes(2, 2000);
         Raylib.BeginMode3D(cam);
@@ -556,10 +564,10 @@ internal sealed unsafe class SceneRenderer : IDisposable
         // The model's front (+f) faces the camera: turn it half round, with a slow sway.
         double yaw = Math.PI + Math.Sin(_time * 0.6) * 0.16;
         double pitch = Math.Sin(_time * 0.43) * 0.05;
-        var mm = Raymath.MatrixMultiply(Raymath.MatrixMultiply(Raymath.MatrixRotateY((float)yaw), Raymath.MatrixRotateZ((float)pitch)), Raymath.MatrixTranslate(240, 52, 0));
+        var mm = Raymath.MatrixMultiply(Raymath.MatrixMultiply(Raymath.MatrixRotateY((float)yaw), Raymath.MatrixRotateZ((float)pitch)), Raymath.MatrixTranslate(240, 62, 0));
         M(_model, "mvp", Raymath.MatrixMultiply(mm, vp));
         M(_model, "matModel", mm);
-        F3(_model, "origin", _logoModel.Origin); F(_model, "cellSize", _logoModel.Cell); F3(_model, "offset", Vector3.Zero);
+        F3(_model, "origin", _logoMesh.Origin); F(_model, "cellSize", _logoMesh.Cell); F3(_model, "offset", Vector3.Zero);
         F(_model, "level", 255); F(_model, "fullBright", 1); F(_model, "fuzz", 0); F(_model, "forceSharp", 1);
         _logoVao.Draw();
         Rlgl.DisableShader();
@@ -581,7 +589,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         // Light is computed as if the weapon were at arm's length.
         Common(_model, new Vector3(0, 60, -160), p);
         I(_model, "dlCount", 0);
-        double shift = _s.HudMode == HudStyle.Classic ? 16 : 0;
+        double shift = _s.HudMode == HudStyle.Minimal ? 16 : 0;
         foreach (var psp in new[] { p.WeaponSprite, p.FlashSprite })
         {
             if (psp.State == null) continue;

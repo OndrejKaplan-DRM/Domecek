@@ -142,6 +142,7 @@ flat in vec4 vBounds;
 uniform sampler2D texture0;
 uniform sampler2D texture1;   // noise: r white, g smooth (~3 voxels), b smooth (~9 voxels), a white
 uniform vec2 atlasSize;
+uniform float maxSteps;       // surface detail: 0 flat, 16 medium, 40 full
 " + LightCommon + @"
 const float S = 6.0;
 vec2 wrapTex(vec2 p) { return vRect.xy + mod(p, vRect.zw); }
@@ -178,7 +179,7 @@ vec3 albedoAt(ivec2 c, float D) {
     return col * (1.0 + 2.0 * detail * grainOf(noiseAt(c + ivec2(97, 41))));
 }
 void main() {
-    float D = vParam.x;
+    float D = maxSteps < 0.5 ? 0.0 : vParam.x;
     int flags = int(vParam.y + 0.5);
     float level = vParam.z;
     bool masked = (flags & 1) != 0, liquid = (flags & 2) != 0, emissive = (flags & 4) != 0;
@@ -222,7 +223,7 @@ void main() {
                 for (int i = 0; i < 40; i++) {
                     float h = heightAt(cell, D);
                     float tExit = min(tMax.x, tMax.y);
-                    if (tExit * dt.z >= h || i == 39) {
+                    if (tExit * dt.z >= h || float(i) >= maxSteps - 1.0) {
                         if (axis >= 0 && t * dt.z >= h) { side = true; hz = t * dt.z; }
                         else { hz = h; t = h / dt.z; }
                         break;

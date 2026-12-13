@@ -15,6 +15,8 @@ public sealed class SurfaceBuilder
     public float[] Data = new float[Floats * 4096];
     public int Vertices;
     public int Walls, Flats;
+    /// <summary>Mark drawn lines as seen for the automap.</summary>
+    public bool MarkSeen = true;
 
     private readonly MapGeometry _geo;
     private readonly SurfaceAtlas _atlas;
@@ -65,6 +67,7 @@ public sealed class SurfaceBuilder
                 if (visible != null && !visible[F.Index]) continue;
                 var O = l.TwoSided ? (side == 0 ? l.BackSector : l.FrontSector) : null;
                 WallSide(l, sd, F, O, side, frac, skyFlat);
+                if (MarkSeen) l.Flags |= LineFlags.Mapped;   // the automap shows what has been seen
             }
         }
     }

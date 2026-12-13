@@ -16,9 +16,7 @@ public sealed class DesktopApp : IDisposable
     private readonly GameSession _s;
     private readonly bool _closedEarly;
     private SceneRenderer _scene;
-    private Texture2D _overlay;
-    private uint[] _overlayRgba = Array.Empty<uint>();
-    private int _overlayW, _overlayH;
+    private Ui _ui;
     private AudioStream _stream;
     private readonly short[] _audioBuf = new short[AudioFrames * 2];
     private const int AudioFrames = 1024;
@@ -36,6 +34,7 @@ public sealed class DesktopApp : IDisposable
         Raylib.InitWindow(opt.WindowWidth, opt.WindowHeight, "Domeček");
         Raylib.SetExitKey(KeyboardKey.Null);
         FitWindowToMonitor();
+        _ui = new Ui(null);
 
         string iwad = opt.Iwad ?? IwadPicker.Choose(opt.FoundIwads);
         if (iwad == null) { _closedEarly = true; return; }
@@ -43,9 +42,12 @@ public sealed class DesktopApp : IDisposable
         var paths = new List<string> { iwad };
         paths.AddRange(opt.Pwads);
         var wad = WadFile.Open(paths.ToArray());
-        DrawLoading("Domeček");
+        DrawLoading(Lang.T("Loading") + " …");
         _s = new GameSession(wad, 2);
+        _ui.Session = _s;
+        DrawLoading(Lang.T("Building models") + " …");
         _scene = new SceneRenderer(_s);
+        _scene.SetLogo(BuildLogo());
         Raylib.SetTargetFPS(0);
 
         try
@@ -63,18 +65,44 @@ public sealed class DesktopApp : IDisposable
         else _s.HandleKey(MenuKey.Enter);   // open the main menu over the title scene
     }
 
-    private static void DrawLoading(string text)
+    private void DrawLoading(string text)
     {
         for (int i = 0; i < 2; i++)
         {
             Raylib.BeginDrawing();
-            Raylib.ClearBackground(new Color(12, 8, 6, 255));
-            int w = Raylib.GetScreenWidth(), h = Raylib.GetScreenHeight();
-            int fs = Math.Max(20, h / 18);
-            int tw = Raylib.MeasureText(text, fs);
-            Raylib.DrawText(text, (w - tw) / 2, h / 2 - fs, fs, new Color(230, 120, 40, 255));
+            _ui.Loading(text, Raylib.GetScreenWidth(), Raylib.GetScreenHeight());
             Raylib.EndDrawing();
         }
+    }
+
+    /// <summary>"DOMEČEK" rasterised large in the display font, extruded and bevelled into micro-voxels.</summary>
+    private Voxel.VoxelMesh BuildLogo()
+    {
+        try
+        {
+            var font = _ui.Font(Face.Display, 360);
+            var img = Raylib.ImageTextEx(font, "DOMEČEK", 360, 14, Color.White);
+            int w = img.Width, h = img.Height;
+            var alpha = new float[w * h];
+            unsafe
+            {
+                var px = Raylib.LoadImageColors(img);
+                for (int i = 0; i < w * h; i++) alpha[i] = px[i].A / 255f;
+                Raylib.UnloadImageColors(px);
+            }
+            Raylib.UnloadImage(img);
+            // About 38 units tall letters at 240 units from the camera.
+            float u = 0.18f;
+            var top = new Vector3(1.0f, 0.80f, 0.36f);
+            var bottom = new Vector3(0.80f, 0.20f, 0.10f);
+            var vol = new Voxel.MaskVolume(alpha, w, h, u, 5f, 2.2f, (cu, cv, depth) =>
+            {
+                var c = Vector3.Lerp(top, bottom, Math.Clamp((cv - 0.2f) / 0.6f, 0, 1));
+                return c * (0.55f + 0.45f * depth);
+            });
+            return Voxel.Voxelizer.Build(vol, Vector3.Zero, 1f / 6, 21);
+        }
+        catch (Exception e) { Console.WriteLine("logo: " + e.Message); return null; }
     }
 
     /// <summary>Shrink the window if it would not fit on the current monitor.</summary>
@@ -116,7 +144,7 @@ public sealed class DesktopApp : IDisposable
                 Raylib.GetMouseDelta();
                 _mouseX = _mouseY = 0;
                 // Don't let the key that just opened the menu also close it in the same frame.
-                if (menuBefore == _s.MenuActive && stateBefore == _s.State) HandleMenuKeys();
+                if (menuBefore == _s.MenuActive && stateBefore == _s.State) { _ui.Mouse(); HandleMenuKeys(); }
             }
 
             int tics = 0;
@@ -144,8 +172,8 @@ public sealed class DesktopApp : IDisposable
     {
         ("view_start", 0, 0, false, false), ("view_right", -1.2, 0, false, false), ("view_back", Math.PI, 0, false, false),
         ("view_left", 1.4, 0, false, false), ("look_up", 0, 0.8, false, false), ("look_down", 0, -0.7, false, false),
-        ("crouch", 0, 0, true, false), ("menu", 0, 0, false, true),
-        ("monster", 0, 0, false, false), ("rocket", 0, 0, false, false), ("door", 0, 0, false, false),
+        ("crouch", 0, 0, true, false), ("jump", 0, 0, false, false), ("menu", 0, 0, false, true), ("options", 0, 0, false, true), ("automap", 0, 0, false, false),
+        ("monster", 0, 0, false, false), ("rocket", 0, 0, false, false), ("door", 0, 0, false, false), ("intermission", 0, 0, false, false),
     };
 
     // DOMECEK_SHOTS=lab: close-ups for judging surfaces and models.
@@ -180,6 +208,12 @@ public sealed class DesktopApp : IDisposable
             if (_titleFrames == 201) _s.NewGame(_s.Episodes[0], Skill.Medium);
             return false;
         }
+        if (_s.State == SessionState.Intermission)
+        {
+            _shotFrame++;
+            if (_shotFrame == 150) { Snap("intermission"); return true; }
+            return false;
+        }
         if (_s.State != SessionState.Playing || _s.Player.Mo == null) return false;
         _shotFrame++;
         var list = ShotList;
@@ -193,6 +227,17 @@ public sealed class DesktopApp : IDisposable
             _s.Player.Pitch = pitch;
             _forceCrouch = crouch;
             if (menu && !_s.MenuActive) _s.HandleKey(MenuKey.Back);
+            if (name == "options")
+            {
+                // Pause → Options → Video
+                for (int i = 0; i < 4; i++) _s.HandleKey(MenuKey.Down);
+                _s.HandleKey(MenuKey.Enter);
+                _s.HandleKey(MenuKey.Down);
+                _s.HandleKey(MenuKey.Enter);
+                _s.HandleKey(MenuKey.Down);
+            }
+            if (name == "automap") _s.HandleKey(MenuKey.Automap);
+            if (name == "intermission") { foreach (char ch in "iddqd") _s.TypeChar(ch); _s.World.ExitRequested = true; }
             if (name == "monster")
             {
                 foreach (char ch in "iddqd") _s.TypeChar(ch);
@@ -213,14 +258,17 @@ public sealed class DesktopApp : IDisposable
         }
         if (name == "rocket" && _shotFrame > 40 && _shotFrame < 52) _fire = true; else _fire = false;
         if (name == "door") _use = _shotFrame > 10 && _shotFrame < 14;
-        if (_shotFrame < (name == "rocket" ? 58 : name == "door" ? 90 : name == "monster" ? 30 : 70)) return false;
+        _jump = name == "jump" && _shotFrame > 6 && _shotFrame < 9;
+        if (_shotFrame < (name == "rocket" ? 58 : name == "door" ? 90 : name == "monster" ? 30 : name == "jump" ? 17 : 70)) return false;
         Snap(name);
-        if (menu) _s.HandleKey(MenuKey.Back);
+        if (name == "jump") Console.WriteLine($"jump: view height {_s.Player.ViewZ - _s.Player.Mo.FloorZ:0.0} above the floor (standing 41)");
+        if (menu) while (_s.MenuActive) _s.HandleKey(MenuKey.Back);
+        if (name == "automap") _s.HandleKey(MenuKey.Automap);
         _shotIndex++; _shotFrame = 0;
         return false;
     }
 
-    private bool _forceCrouch, _fire, _use;
+    private bool _forceCrouch, _fire, _use, _jump;
     private readonly bool _profile = Environment.GetEnvironmentVariable("DOMECEK_PROFILE") == "1";
     private readonly long[] _prof = new long[3];
     private int _profN;
@@ -368,7 +416,7 @@ public sealed class DesktopApp : IDisposable
         if (Pressed(KeyboardKey.Left, KeyboardKey.A)) _s.HandleKey(MenuKey.Left);
         if (Pressed(KeyboardKey.Right, KeyboardKey.D)) _s.HandleKey(MenuKey.Right);
         if (Pressed(KeyboardKey.Enter, KeyboardKey.KpEnter) && !Raylib.IsKeyDown(KeyboardKey.LeftAlt)) _s.HandleKey(MenuKey.Enter);
-        if (Pressed(KeyboardKey.Space, KeyboardKey.Null) || Raylib.IsMouseButtonPressed(MouseButton.Left))
+        if (!_s.MenuActive && (Pressed(KeyboardKey.Space, KeyboardKey.Null) || Raylib.IsMouseButtonPressed(MouseButton.Left)))
         {
             if (_s.State == SessionState.Intermission || _s.State == SessionState.Title) _s.HandleKey(MenuKey.Enter);
         }
@@ -434,6 +482,7 @@ public sealed class DesktopApp : IDisposable
         else cmd.Crouch = crouchKey;
         _crouchKeyWas = crouchKey;
         if (_forceCrouch) cmd.Crouch = true;
+        if (_jump) cmd.Jump = true;
         if (_fire) cmd.Attack = true;
         if (_use) cmd.Use = true;
 
@@ -486,20 +535,8 @@ public sealed class DesktopApp : IDisposable
         _scene.Render(view, frac, ww, wh);
         long t1 = System.Diagnostics.Stopwatch.GetTimestamp();
 
-        // HUD and menus: palette overlay with alpha, as wide as the window.
-        int vw = (int)Math.Round(200.0 * ww / Math.Max(1, wh));
-        _s.Draw(vw);
-        var c = _s.Canvas;
-        if (c.Width != _overlayW || c.Height != _overlayH)
-        {
-            if (_overlayW > 0) Raylib.UnloadTexture(_overlay);
-            _overlayRgba = new uint[c.Width * c.Height];
-            _overlay = Gpu.Texture(_overlayRgba, c.Width, c.Height);
-            _overlayW = c.Width; _overlayH = c.Height;
-        }
-        c.ToRgba(_s.Palette.Rgba[0], _overlayRgba);
-        Raylib.UpdateTexture(_overlay, _overlayRgba);
-        Raylib.DrawTexturePro(_overlay, new Rectangle(0, 0, c.Width, c.Height), new Rectangle(0, 0, ww, wh), Vector2.Zero, 0, Color.White);
+        // HUD, menus, automap and intermission at the window's own resolution.
+        _ui.Draw(ww, wh);
         if (_opt.ShowFps) Raylib.DrawFPS(8, wh - 24);
         long t2 = System.Diagnostics.Stopwatch.GetTimestamp();
         Raylib.EndDrawing();
@@ -529,7 +566,7 @@ public sealed class DesktopApp : IDisposable
             Raylib.CloseAudioDevice();
         }
         _scene?.Dispose();
-        if (_overlayW > 0) Raylib.UnloadTexture(_overlay);
+        _ui?.Dispose();
         Raylib.CloseWindow();
     }
 }

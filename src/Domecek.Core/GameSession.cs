@@ -11,7 +11,7 @@ namespace Domecek;
 public enum MenuKey { Up, Down, Left, Right, Enter, Back, Automap, ZoomIn, ZoomOut, SaveMenu, LoadMenu, QuickSave, QuickLoad }
 public enum SessionState { Title, Playing, Intermission, Finished }
 
-public enum HudStyle { Modern, Classic, Off }
+public enum HudStyle { Modern, Minimal, Off }
 
 /// <summary>What the 3D renderer should show this frame.</summary>
 public struct ViewState
@@ -61,6 +61,8 @@ public sealed class GameSession
     public bool DepthOfField = true;
     public int RenderScale = 100;          // percent
     public bool SmartMonsters = true;
+    public int SurfaceDetail = 2;          // 0 flat, 1 medium relief, 2 full micro-voxel relief
+    public bool ShowMessages = true;
 
     /// <summary>World of the first map shown behind the title (monsters idle, nobody to see).</summary>
     public World TitleWorld;
@@ -86,6 +88,10 @@ public sealed class GameSession
     }
 
     public bool MenuActive => _menu.Active;
+    public Menu Menu => _menu;
+    public string NextMapName => _nextMap;
+    public int IntermissionTics => _intermissionTics;
+    public (string map, int kills, int items, int secrets, int totalK, int totalI, int totalS, int time) Stats => _stats;
     /// <summary>Overlay palette (the 3D view uses full colour; palette flashes become tints).</summary>
     public uint[] CurrentPalette => Palette.Rgba[0];
     public string SettingsPath => Path.Combine(Path.GetDirectoryName(SaveDirectory) ?? ".", "settings.ini");
@@ -99,8 +105,8 @@ public sealed class GameSession
         Canvas = new Canvas(scale, Sprites);
         StatusBar = new StatusBar(Canvas);
         Hud = new ModernHud(Canvas);
-        LoadSettings();
         Sound = new SoundMixer(wad);
+        LoadSettings();
         var bank = GenMidiBank.Load(wad.TryGet("GENMIDI"));
         if (bank != null) Sound.Music = new MusicPlayer(bank, SoundMixer.OutputRate);
         for (int e = 1; e <= 4; e++) if (wad.Has($"E{e}M1")) Episodes.Add($"E{e}M1");
@@ -193,7 +199,8 @@ public sealed class GameSession
                 $"sound={Sound.MasterVolume:0.0#}", $"music={Sound.MusicVolume:0.0#}",
                 $"mouse={MouseSensitivity:0.0#}", $"mouselook={MouseLook}", $"invert={InvertMouse}", $"alwaysrun={AlwaysRun}",
                 $"crouchtoggle={CrouchToggle}", $"hud={HudMode}", $"fov={FieldOfView}", $"dof={DepthOfField}",
-                $"renderscale={RenderScale}", $"smartmonsters={SmartMonsters}",
+                $"renderscale={RenderScale}", $"smartmonsters={SmartMonsters}", $"surface={SurfaceDetail}", $"messages={ShowMessages}",
+                $"language={Lang.Current}",
             };
             File.WriteAllLines(SettingsPath, lines.Select(l => l.Replace(',', '.')));
         }
@@ -208,8 +215,16 @@ public sealed class GameSession
             var ci = System.Globalization.CultureInfo.InvariantCulture;
             foreach (var raw in File.ReadAllLines(SettingsPath))
             {
+                try { ApplySetting(raw, ci); } catch { }
+            }
+        }
+        catch { }
+    }
+
+    private void ApplySetting(string raw, System.Globalization.CultureInfo ci)
+    {
                 int eq = raw.IndexOf('=');
-                if (eq < 0 || raw.StartsWith(";")) continue;
+                if (eq < 0 || raw.StartsWith(";")) return;
                 string k = raw[..eq].Trim().ToLowerInvariant(), val = raw[(eq + 1)..].Trim();
                 switch (k)
                 {
@@ -220,15 +235,15 @@ public sealed class GameSession
                     case "invert": InvertMouse = bool.Parse(val); break;
                     case "alwaysrun": AlwaysRun = bool.Parse(val); break;
                     case "crouchtoggle": CrouchToggle = bool.Parse(val); break;
-                    case "hud": HudMode = Enum.Parse<HudStyle>(val); break;
+                    case "hud": HudMode = Enum.TryParse<HudStyle>(val, out var hs) ? hs : HudStyle.Modern; break;
                     case "fov": FieldOfView = Math.Clamp(int.Parse(val), 70, 120); break;
                     case "dof": DepthOfField = bool.Parse(val); break;
                     case "renderscale": RenderScale = Math.Clamp(int.Parse(val), 25, 100); break;
                     case "smartmonsters": SmartMonsters = bool.Parse(val); break;
+                    case "surface": SurfaceDetail = Math.Clamp(int.Parse(val), 0, 2); break;
+                    case "messages": ShowMessages = bool.Parse(val); break;
+                    case "language": if (Enum.TryParse<Language>(val, out var lg)) Lang.Current = lg; break;
                 }
-            }
-        }
-        catch { }
     }
 
     public bool Doom2 => !Wad.Has("E1M1") && Wad.Has("MAP01");
@@ -632,9 +647,8 @@ public sealed class GameSession
 
     private void DrawPlaying()
     {
-        if (Automap.Active) Automap.Draw(Canvas, World, HudMode == HudStyle.Classic ? 168 * Canvas.Scale : Canvas.Height);
-        if (HudMode == HudStyle.Classic) { Canvas.OffsetX = Canvas.Center320; StatusBar.Draw(Player, World.LevelTime); Canvas.OffsetX = 0; }
-        else if (HudMode == HudStyle.Modern) Hud.Draw(Player, World, !Automap.Active);
+        if (Automap.Active) Automap.Draw(Canvas, World, Canvas.Height);
+        if (HudMode == HudStyle.Modern) Hud.Draw(Player, World, !Automap.Active);
         else if (!Automap.Active) Hud.DrawCrosshair();
         if (Player.Message != null) Canvas.DrawText(Player.Message, 4, 4);
         if (Player.Status == PlayerStatus.Dead && (World.LevelTime / 18) % 2 == 0)

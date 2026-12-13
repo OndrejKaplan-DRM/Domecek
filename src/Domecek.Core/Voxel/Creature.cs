@@ -128,6 +128,9 @@ public static class StateClassifier
                 for (int i = 0; i < list.Count; i++) if (!m.ContainsKey(list[i])) m[list[i]] = (c, i, list.Count, 0);
                 lock (Seqs) Seqs[(info, c)] = list;
             }
+            // Loops first: the other sequences end by jumping back into them.
+            Walk(info.See, AnimCat.Walk, true);
+            Walk(info.Spawn, AnimCat.Idle, true);
             Walk(info.Death, AnimCat.Death, false);
             Walk(info.XDeath, AnimCat.XDeath, false);
             Walk(info.Raise, AnimCat.Raise, false);
@@ -135,8 +138,6 @@ public static class StateClassifier
             Walk(info.Melee, AnimCat.Melee, false);
             Walk(info.Missile, AnimCat.Attack, false);
             Walk(info.Heal, AnimCat.Heal, false);
-            Walk(info.See, AnimCat.Walk, true);
-            Walk(info.Spawn, AnimCat.Idle, true);
             Cache[info] = m;
             return m;
         }

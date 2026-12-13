@@ -8,7 +8,7 @@
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>Domecek</AssemblyName>
     <RootNamespace>Domecek.Desktop</RootNamespace>
-    <Version>1.0.0</Version>
+    <Version>2.0.0</Version>
     <Product>Domeček</Product>
     <InvariantGlobalization>true</InvariantGlobalization>
     <ServerGarbageCollection>false</ServerGarbageCollection>
@@ -21,6 +21,12 @@
 
   <ItemGroup>
     <PackageReference Include="Raylib-cs" Version="8.1.0" />
+  </ItemGroup>
+
+  <!-- Interface fonts (SIL Open Font License): Anton for headings and numbers, Fira Sans for text. -->
+  <ItemGroup>
+    <EmbeddedResource Include="fonts\*.ttf" LogicalName="%(Filename)%(Extension)" />
+    <None Include="fonts\OFL-*.txt" Link="fonts\%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
   </ItemGroup>
 
   <!-- Freedoom (BSD licence) ships next to the executable so the game runs out of the box. -->

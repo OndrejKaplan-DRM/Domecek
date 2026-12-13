@@ -126,20 +126,24 @@ public static class CreatureAnim
             {
                 // Fall backwards (or forwards for some), knees give way first, then lie on the floor.
                 float e = EaseIn(Math.Clamp(a.Phase * 1.15f, 0, 1));
-                float knees = Ease(a.Phase * 2.5f) * (1 - e * 0.6f);
+                float knees = Ease(a.Phase * 2.5f) * (1 - e);
                 bool forward = (a.Seed & 3) == 1;
                 float dir = forward ? 1 : -1;
                 float twist = ((a.Seed >> 3) % 7 - 3) * 0.08f;
                 float hip = d.Bones[pelvis].Pivot.Z;
-                float lie = 4.5f * k * d.Bulk;
+                float lie = 4.9f * k * d.Bulk;
                 p.Add(pelvis, Pose.Euler(dir * 1.5f * e, twist * e, twist * 2 * e));
-                p.Move(pelvis, dir * 4 * k * e, 0, -(hip - lie) * e - 3 * k * knees);
-                p.Add(thL, Pose.Euler(-0.9f * knees + 0.15f * e)); p.Add(thR, Pose.Euler(-0.7f * knees - 0.2f * e));
-                p.Add(shL, Pose.Euler(1.5f * knees + 0.3f * e)); p.Add(shR, Pose.Euler(1.2f * knees + 0.2f * e));
-                p.Add(chest, Pose.Euler(dir * 0.15f * e, 0.1f * e));
-                p.Add(head, Pose.Euler(dir * 0.35f * e, 0.3f * e * Math.Sign(twist + 0.01f)));
-                p.Add(upL, Pose.Euler(-dir * 1.1f * e, -0.9f * e)); p.Add(upR, Pose.Euler(-dir * 0.6f * e, 1.2f * e));
-                p.Add(foL, Pose.Euler(-0.6f * e)); p.Add(foR, Pose.Euler(-0.2f * e));
+                p.Move(pelvis, dir * 4 * k * e, 0, -(hip - lie) * e - 4 * k * knees);
+                // Knees end slightly raised (lying on the back) or bent down (face down).
+                p.Add(thL, Pose.Euler(-0.9f * knees + dir * 0.28f * e)); p.Add(thR, Pose.Euler(-0.7f * knees + dir * 0.1f * e));
+                p.Add(shL, Pose.Euler(1.5f * knees - dir * 0.4f * e)); p.Add(shR, Pose.Euler(1.2f * knees - dir * 0.15f * e));
+                p.Add(chest, Pose.Euler(-dir * 0.06f * e, 0.08f * e));
+                p.Add(head, Pose.Euler(-dir * 0.2f * e, 0.3f * e * Math.Sign(twist + 0.01f)));
+                // Arms fall open beside the body (in the floor plane): the standing pose of the arms fades out.
+                void ArmTo(int b, Quaternion target) { if (b >= 0) p.Rot[b] = Quaternion.Slerp(p.Rot[b], target, e); }
+                ArmTo(upL, Pose.Euler(dir * 0.08f, -0.9f)); ArmTo(upR, Pose.Euler(dir * 0.05f, 1.2f));
+                ArmTo(foL, Pose.Euler(-0.25f)); ArmTo(foR, Pose.Euler(-0.1f));
+                if (tail >= 0 && !forward) p.Add(tail, Pose.Euler(-0.8f * e));
                 p.Blood = 0.25f * e;
                 break;
             }
@@ -199,9 +203,12 @@ public static class CreatureAnim
             case AnimCat.Death:
             {
                 float e = EaseIn(a.Phase);
-                p.Add(mid, Pose.Euler(-0.9f * e, 0.25f * e));
-                p.Add(top, Pose.Euler(-0.8f * e));
-                p.Scale[b0] = new Vector3(1 + 0.25f * e, 1 - 0.35f * e, 1 + 0.15f * e);
+                // Topples over backwards and slumps.
+                p.Add(b0, Pose.Euler(-1.25f * e, 0.15f * e));
+                p.Move(b0, -6 * e, 0, 4 * e);
+                p.Add(mid, Pose.Euler(-0.35f * e, 0.2f * e));
+                p.Add(top, Pose.Euler(-0.5f * e));
+                p.Scale[b0] = new Vector3(1 + 0.15f * e, 1 - 0.25f * e, 1 + 0.1f * e);   // render axes: Y is up
                 open = 0.6f * e;
                 p.Blood = 0.3f * e;
                 break;
@@ -250,7 +257,7 @@ public static class CreatureAnim
                 float e = EaseIn(a.Phase);
                 float rest = d.Bones[body].Pivot.Z;
                 p.Shift[body] = Vector3.Zero;
-                p.Move(body, 0, 0, -(rest - 13) * e);
+                p.Move(body, 0, 0, -(rest - 15.5f) * e);
                 p.Add(body, Pose.Euler(-0.35f * e, 0.45f * e));
                 jawOpen = 0.7f * e;
                 tentFall = e;
@@ -260,14 +267,16 @@ public static class CreatureAnim
             }
         }
         if (jaw >= 0) p.Add(jaw, Pose.Euler(jawOpen));
-        for (int i = 0; i < 8; i++)
+        int tents = 0;
+        while (d.B("tent" + tents) >= 0) tents++;
+        for (int i = 0; i < tents; i++)
         {
             int t = d.B("tent" + i), tip = d.B("tip" + i);
-            if (t < 0) break;
             float ph = a.Time * 2.6f + i * 1.3f;
-            float an = (i + 0.5f) * MathF.Tau / 6;
-            p.Add(t, Pose.Euler(0.25f * wave * MathF.Sin(ph) + 0.9f * tentFall * MathF.Cos(an), 0.25f * wave * MathF.Cos(ph * 0.8f) + 0.9f * tentFall * MathF.Sin(an)));
-            p.Add(tip, Pose.Euler(0.35f * wave * MathF.Sin(ph - 0.9f) + 0.5f * tentFall));
+            float an = (i + 0.5f) * MathF.Tau / tents;
+            // Dead: each tentacle swings outwards until it lies flat (tip pointing away from the body).
+            p.Add(t, Pose.Euler(0.25f * wave * MathF.Sin(ph) - 1.45f * tentFall * MathF.Cos(an), 0.25f * wave * MathF.Cos(ph * 0.8f) - 1.45f * tentFall * MathF.Sin(an)));
+            p.Add(tip, Pose.Euler(0.35f * wave * MathF.Sin(ph - 0.9f)));
         }
     }
 
@@ -330,17 +339,18 @@ public static class CreatureAnim
             case AnimCat.Death:
             {
                 float e = EaseIn(a.Phase);
-                p.Scale[body] = new Vector3(1 + 0.15f * e, 1 + 0.12f * e, 1 - 0.38f * e);
+                p.Scale[body] = new Vector3(1 + 0.15f * e, 1 - 0.38f * e, 1 + 0.12f * e);   // render axes: Y is up
                 p.Add(body, Pose.Euler(-0.12f * e, 0.15f * e));
-                guns = -0.6f * e;
+                guns = 0;
                 jawOpen = 0.6f * e;
                 p.Blood = 0.35f * e;
                 break;
             }
         }
         if (jaw >= 0) p.Add(jaw, Pose.Euler(jawOpen));
-        if (gL >= 0) p.Add(gL, Pose.Euler(0.4f * guns, -0.1f * guns));
-        if (gR >= 0) p.Add(gR, Pose.Euler(0.4f * guns, 0.1f * guns));
+        float dead = a.Cat == AnimCat.Death ? EaseIn(a.Phase) : 0;
+        if (gL >= 0) { p.Add(gL, Pose.Euler(0.4f * guns + 0.3f * dead, -0.1f * guns - 1.1f * dead)); p.Move(gL, 0, 6 * dead, -24 * dead); }
+        if (gR >= 0) { p.Add(gR, Pose.Euler(0.4f * guns + 0.3f * dead, 0.1f * guns + 1.1f * dead)); p.Move(gR, 0, -6 * dead, -24 * dead); }
     }
 
     private static void Spider(CreatureDef d, Pose p, AnimInput a)
@@ -357,8 +367,8 @@ public static class CreatureAnim
         if (dead > 0)
         {
             float rest = d.Bones[body].Pivot.Z;
-            p.Move(body, 0, 0, -(rest * 0.6f) * dead);
-            p.Add(body, Pose.Euler(-0.15f * dead, 0.2f * dead));
+            p.Move(body, 0, 0, -(rest * 0.5f) * dead);
+            p.Add(body, Pose.Euler(-0.08f * dead, 0.03f * dead));
             p.Blood = 0.3f * dead;
         }
         for (int i = 0; i < 4; i++)
@@ -370,8 +380,10 @@ public static class CreatureAnim
             float legPh = ph + ((i == 0 || i == 3) ? 0 : MathF.PI);
             float swing = 0.32f * MathF.Sin(legPh) * walk;
             float lift = Math.Max(0, MathF.Cos(legPh)) * 0.35f * walk;
-            p.Add(hip, Pose.Euler(0, side * (lift * 0.6f + 0.9f * dead), swing));
-            p.Add(knee, Pose.Euler(0, -side * (lift * 0.8f + 0.6f * dead)));
+            // Roll about the forward axis: negative = the outer end of a left leg rises.
+            // Dead legs splay flat: the thigh sinks a little, the shin swings out level.
+            p.Add(hip, Pose.Euler(0, -side * (lift * 0.6f - 0.25f * dead), swing));
+            p.Add(knee, Pose.Euler(0, -side * (lift * 0.5f + 1.25f * dead)));
         }
     }
 

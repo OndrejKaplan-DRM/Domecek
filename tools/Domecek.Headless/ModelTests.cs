@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using System.Numerics;
 using Domecek.Game;
 using Domecek.Graphics;
 using Domecek.Voxel;
@@ -5,135 +7,161 @@ using Domecek.Wad;
 
 namespace Domecek.Headless;
 
-/// <summary>Voxel models from sprites: every frame of every thing builds, and a contact sheet shows them from four sides.</summary>
-public static class ModelTests
+/// <summary>Procedural creatures, their animation, and items/decorations voxelised from sprites.</summary>
+internal static class ModelTests
 {
     public static void Run(WadFile wad, Action<bool, string, string> check, string outDir)
     {
         var s = new GameSession(wad, 1);
         var pal = s.Palette.Rgba[0];
-        int frames = 0, failed = 0, hulls = 0, lathes = 0, faces = 0;
-        var sw = System.Diagnostics.Stopwatch.StartNew();
-        var seen = new HashSet<string>();
-        var missing = new List<string>();
-        foreach (var info in SaveRegistry.InfoByName.Values)
+        Creatures(check);
+        Animation(check, s);
+        SpriteModelsTest(check, s, pal);
+    }
+
+    private static void Creatures(Action<bool, string, string> check)
+    {
+        // Every monster type of both games has a design, and every design builds into a sensible solid.
+        var monsters = ThingDefs.ByEdNum.Values.Where(i => i.Flags.HasFlag(MF.CountKill)).Select(i => i.Name).Distinct().ToList();
+        var missing = monsters.Where(n => !Bestiary.Has(n)).ToList();
+        check(missing.All(n => n is "CommanderKeen" or "BossBrain"), "every monster has a 3D design", missing.Count == 0 ? $"{monsters.Count} types" : $"without: {string.Join(", ", missing)}");
+
+        var sw = Stopwatch.StartNew();
+        int bad = 0, deadBad = 0; string detail = "", deadDetail = "";
+        long faces0 = 0;
+        foreach (var name in Bestiary.Names)
         {
-            foreach (var st0 in new[] { info.Spawn, info.See, info.Missile, info.Melee, info.Pain, info.Death })
-                for (var st = st0; st != null && seen.Add(st.Sprite + st.Frame); st = st.Next)
+            var def = Bestiary.Get(name);
+            var m = CreatureModel.Build(def);
+            faces0 += m.Faces(0);
+            // Height of the rest pose matches the game's height (feet on the floor, head near the top).
+            var pose = new Pose(def.Bones.Count);
+            CreatureAnim.Apply(def, pose, new AnimInput { Cat = AnimCat.Idle });
+            var (lo, hi) = Extent(m, pose, 1);
+            float h = hi.Y - lo.Y;
+            // Floating creatures hover above their base like the original sprites.
+            bool ok = def.Rig == RigKind.Orb ? lo.Y > 0 && hi.Y < def.Height * 1.2f
+                : lo.Y > -2.5f && lo.Y < 4 && h > def.Height * 0.75f && h < def.Height * 1.35f;
+            // Coarser levels have far fewer faces.
+            ok &= m.Faces(1) < m.Faces(0) / 4 && m.Faces(2) < m.Faces(1) / 4;
+            if (!ok) { bad++; detail += $"{name}: feet {lo.Y:0.0}, height {h:0.0}/{def.Height}, faces {m.Faces(0)}/{m.Faces(1)}/{m.Faces(2)}; "; }
+            // Corpses lie on the floor, not in it.
+            CreatureAnim.Apply(def, pose, new AnimInput { Cat = AnimCat.Death, Phase = 1, Seed = 8 });
+            var (dlo, dhi) = Extent(m, pose, 1);
+            if (dlo.Y < -5 || dhi.Y > def.Height * 0.8f)
+            {
+                string hiBone = "", loBone = ""; float hy = -1e9f, ly = 1e9f;
+                for (int bb = 0; bb < def.Bones.Count; bb++)
                 {
-                    var fr = s.Sprites.GetFrame(st.Sprite, st.Frame);
-                    if (fr == null) continue;
-                    var m = ModelBuilder.Build(fr, pal, 2, info.Flags.HasFlag(MF.Solid) && !info.Flags.HasFlag(MF.Shootable), st.Sprite + st.Frame);
-                    frames++;
-                    if (m == null) { failed++; if (missing.Count < 10) missing.Add($"{st.Sprite}{(char)('A' + st.Frame)}"); continue; }
-                    if (m.Shape == ModelShape.Hull) hulls++;
-                    if (m.Shape == ModelShape.Lathe) lathes++;
-                    faces += m.Faces.Count;
+                    if (m.Lods[1][bb] == null) continue;
+                    var one = new CreatureModel { Def = def, Lods = new[] { m.Lods[0], m.Lods[1].Select((x, i) => i == bb ? x : null).ToArray() } };
+                    var (l3, h3) = Extent(one, pose, 1, 1);
+                    if (h3.Y > hy) { hy = h3.Y; hiBone = def.Bones[bb].Name; }
+                    if (l3.Y < ly) { ly = l3.Y; loBone = def.Bones[bb].Name; }
                 }
-        }
-        check(failed * 20 <= frames && hulls > 20 && lathes > 3, $"voxel models: {frames} sprite frames build ({hulls} carved from 8 views, {lathes} turned on a lathe)",
-            $"{failed} empty {string.Join(" ", missing)}; {faces / Math.Max(1, frames)} faces each, {sw.ElapsedMilliseconds} ms");
-
-        var logo = ModelBuilder.Logo(2);
-        check(logo != null && logo.Faces.Count > 2000, "title logo DOMEČEK builds from voxels", $"{logo?.Faces.Count} faces");
-
-        if (outDir == null) return;
-        var sheet = new List<(VoxelModel m, string name)>();
-        void Add(string spr, int frame, bool solid)
-        {
-            var fr = s.Sprites.GetFrame(spr, frame);
-            var m = fr == null ? null : ModelBuilder.Build(fr, pal, 2, solid, spr);
-            if (m != null) sheet.Add((m, spr));
-        }
-        Add("TROO", 0, false); Add("POSS", 0, false); Add("SARG", 0, false); Add("HEAD", 0, false);
-        Add("BOSS", 0, false); Add("BAR1", 0, true); Add("COLU", 0, true); Add("MEDI", 0, false);
-        Add("SHOT", 0, false); Add("CYBR", 0, false); Add("TROO", 8, false); Add("ELEC", 0, true);
-        sheet.Add((logo, "LOGO"));
-        ContactSheet(sheet, Path.Combine(outDir, "models.png"));
-    }
-
-    /// <summary>Each model from four directions (front, left, back, three-quarter), lit from above.</summary>
-    public static void ContactSheet(List<(VoxelModel m, string name)> models, string path)
-    {
-        const int cellW = 160, cellH = 160;
-        int cols = 4, rows = models.Count;
-        int W = cols * cellW, H = rows * cellH;
-        var img = new uint[W * H];
-        Array.Fill(img, 0xFF302820u);
-        for (int r = 0; r < rows; r++)
-        {
-            var m = models[r].m;
-            double size = Math.Max(m.Height - m.Z0, Math.Max(m.Nf, m.Nl) * m.Cell) * 1.1;
-            double scale = cellH / Math.Max(16, size);
-            double[] yaws = { 0, Math.PI / 2, Math.PI, Math.PI / 4 };
-            for (int c = 0; c < cols; c++)
-                Draw(m, img, W, c * cellW, r * cellH, cellW, cellH, yaws[c], scale);
-        }
-        PngWriter.Write(path, W, H, (x, y) => { uint c = img[y * W + x]; return ((byte)c, (byte)(c >> 8), (byte)(c >> 16)); });
-    }
-
-    private static void Draw(VoxelModel m, uint[] img, int W, int ox, int oy, int cw, int ch, double yaw, double scale)
-    {
-        var zb = new float[cw * ch];
-        Array.Fill(zb, float.MaxValue);
-        // Camera looks at the model's front (+f) from direction yaw (CCW from the front), slightly from above.
-        double cy = Math.Cos(yaw), sy = Math.Sin(yaw);
-        double pitch = 0.25, cp = Math.Cos(pitch), sp = Math.Sin(pitch);
-        double midZ = (m.Z0 + m.Height) / 2;
-        (double sx, double syy, double d) Project(double f, double l, double z)
-        {
-            // Rotate so the viewer is on +x: viewer direction (cos yaw, sin yaw) in (f,l).
-            double x = f * cy + l * sy, yv = -f * sy + l * cy, zz = z - midZ;
-            double depth = x * cp + zz * sp;          // toward the viewer = larger
-            double up = -x * sp + zz * cp;
-            return (cw / 2 + yv * scale, ch / 2 - up * scale, -depth);
-        }
-        var buf = m.Faces;
-        for (int i = 0; i < buf.Count; i++)
-        {
-            int x = buf.X(i), y = buf.Y(i), z = buf.Z(i), n = buf.N(i);
-            // Cube min corner in local (f, l, z); render-space face corners converted back to local.
-            var (nx, ny, nz) = FaceBuffer.Dir[n]; var (ux, uy, uz) = FaceBuffer.U[n]; var (vx, vy, vz) = FaceBuffer.V[n];
-            double s = m.Cell;
-            double rx = m.F0 + x * s, ry = m.Z0 + z * s, rz = -(m.L0 + (y + 1) * s);
-            double cxr = rx + s * (0.5 + nx * 0.5), cyr = ry + s * (0.5 + ny * 0.5), czr = rz + s * (0.5 + nz * 0.5);
-            var pts = new (double sx, double sy, double d)[4];
-            for (int k = 0; k < 4; k++)
-            {
-                double a = (k == 1 || k == 2) ? 0.5 : -0.5, b = k >= 2 ? 0.5 : -0.5;
-                double px = cxr + s * (a * ux + b * vx), py = cyr + s * (a * uy + b * vy), pz = czr + s * (a * uz + b * vz);
-                pts[k] = Project(px, -pz, py);
+                deadBad++; deadDetail += $"{name}: {dlo.Y:0.0} ({loBone}) … {dhi.Y:0.0} ({hiBone}); ";
             }
-            uint col = (uint)(buf.A(i) & 0xFF) | (uint)((buf.A(i) >> 8) & 0xFF) << 8 | (uint)(buf.B(i) & 0xFF) << 16;
-            double light = n == 2 ? 1.0 : n == 3 ? 0.55 : n is 0 or 1 ? 0.85 : 0.72;
-            int ao = buf.Data[i * FaceBuffer.Stride + 15];
-            light *= 0.75 + 0.25 * ((ao & 3) + ((ao >> 2) & 3) + ((ao >> 4) & 3) + ((ao >> 6) & 3)) / 12.0;
-            uint shaded = (uint)Math.Min(255, (col & 0xFF) * light) | (uint)Math.Min(255, ((col >> 8) & 0xFF) * light) << 8 | (uint)Math.Min(255, ((col >> 16) & 0xFF) * light) << 16 | 0xFF000000u;
-            Tri(pts[0], pts[1], pts[2], shaded, img, W, ox, oy, cw, ch, zb);
-            Tri(pts[0], pts[2], pts[3], shaded, img, W, ox, oy, cw, ch, zb);
         }
+        check(deadBad == 0, "every corpse lies on the floor", deadBad == 0 ? "18 death poses" : deadDetail);
+        check(bad == 0, "creature models stand on the floor at their game height, with coarser LODs", bad == 0 ? $"{Bestiary.Names.Count()} designs, {faces0 / 1000}k faces at 0.5 cm, {sw.Elapsed.TotalSeconds:0.0} s" : detail);
     }
 
-    private static void Tri((double x, double y, double d) a, (double x, double y, double d) b, (double x, double y, double d) c, uint col,
-                            uint[] img, int W, int ox, int oy, int cw, int ch, float[] zb)
+    /// <summary>World-space bounds (render space) of a posed model's faces (every n-th face).</summary>
+    private static (Vector3 lo, Vector3 hi) Extent(CreatureModel m, Pose pose, int lod, int step = 3)
     {
-        int x0 = (int)Math.Max(0, Math.Floor(Math.Min(a.x, Math.Min(b.x, c.x)))), x1 = (int)Math.Min(cw - 1, Math.Ceiling(Math.Max(a.x, Math.Max(b.x, c.x))));
-        int y0 = (int)Math.Max(0, Math.Floor(Math.Min(a.y, Math.Min(b.y, c.y)))), y1 = (int)Math.Min(ch - 1, Math.Ceiling(Math.Max(a.y, Math.Max(b.y, c.y))));
-        double area = (b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y);
-        if (Math.Abs(area) < 1e-9) return;
-        for (int y = y0; y <= y1; y++)
-            for (int x = x0; x <= x1; x++)
+        var lo = new Vector3(1e9f); var hi = new Vector3(-1e9f);
+        var mesh = m.Lods[lod];
+        for (int b = 0; b < mesh.Length; b++)
+        {
+            var part = mesh[b];
+            if (part == null) continue;
+            float c = part.Cell;
+            for (int f = 0; f < part.Faces.Count; f += step)
             {
-                double px = x + 0.5, py = y + 0.5;
-                double w0 = ((b.x - px) * (c.y - py) - (c.x - px) * (b.y - py)) / area;
-                double w1 = ((c.x - px) * (a.y - py) - (a.x - px) * (c.y - py)) / area;
-                double w2 = 1 - w0 - w1;
-                if (w0 < 0 || w1 < 0 || w2 < 0) continue;
-                float d = (float)(w0 * a.d + w1 * b.d + w2 * c.d);
-                int k = y * cw + x;
-                if (d >= zb[k]) continue;
-                zb[k] = d;
-                img[(oy + y) * W + ox + x] = col;
+                var local = part.Origin + new Vector3(part.Faces.X(f) * c, part.Faces.Z(f) * c, -(part.Faces.Y(f) * c));
+                var w = Vector3.Transform(local, pose.World[b]);
+                lo = Vector3.Min(lo, w); hi = Vector3.Max(hi, w);
             }
+        }
+        return (lo, hi);
+    }
+
+    private static void Animation(Action<bool, string, string> check, GameSession s)
+    {
+        // Walking moves the feet; dying ends lying on the floor; gibs end scattered and low.
+        var def = Bestiary.Get("Zombieman");
+        var m = CreatureModel.Build(def, 2);
+        var pose = new Pose(def.Bones.Count);
+        int foot = def.B("footL");
+        CreatureAnim.Apply(def, pose, new AnimInput { Cat = AnimCat.Walk, Phase = 0.25f });
+        var a = pose.World[foot].Translation;
+        CreatureAnim.Apply(def, pose, new AnimInput { Cat = AnimCat.Walk, Phase = 0.75f });
+        var b = pose.World[foot].Translation;
+        check(Vector3.Distance(a, b) > 6, "walk cycle swings the legs", $"left foot moves {Vector3.Distance(a, b):0.0} units over half a cycle");
+
+        CreatureAnim.Apply(def, pose, new AnimInput { Cat = AnimCat.Death, Phase = 1 });
+        var (lo, hi) = Extent(m, pose, 1);
+        string lowest = "";
+        float lowY = 1e9f;
+        for (int bb = 0; bb < def.Bones.Count; bb++)
+        {
+            var single = new CreatureModel { Def = def, Lods = new[] { m.Lods[0], m.Lods[1].Select((x, i) => i == bb ? x : null).ToArray() } };
+            if (single.Lods[1][bb] == null) continue;
+            var (l2, _) = Extent(single, pose, 1, 1);
+            if (l2.Y < lowY) { lowY = l2.Y; lowest = def.Bones[bb].Name; }
+        }
+        check(hi.Y < 20 && lo.Y > -4, "death ends lying on the floor", $"corpse spans height {lo.Y:0.0} … {hi.Y:0.0} (lowest: {lowest})");
+
+        CreatureAnim.Apply(def, pose, new AnimInput { Cat = AnimCat.XDeath, Phase = 1, Seed = 3 });
+        (lo, hi) = Extent(m, pose, 1);
+        check(hi.Y < 22 && (hi.X - lo.X) + (hi.Z - lo.Z) > 30, "gibs scatter and come to rest", $"pieces within height {hi.Y:0.0}, spread {(hi.X - lo.X):0} × {(hi.Z - lo.Z):0}");
+
+        // States of the real game map to the right animation.
+        var w = s.World ?? Start(s);
+        var zombie = w.Mobjs.FirstOrDefault(mo => mo.Info.Name == "Zombieman") ?? w.Mobjs.First(mo => mo.Info.Flags.HasFlag(MF.CountKill));
+        var cats = new List<AnimCat>();
+        foreach (var st in new[] { zombie.Info.Spawn, zombie.Info.See, zombie.Info.Missile ?? zombie.Info.Melee, zombie.Info.Pain, zombie.Info.Death })
+        {
+            zombie.State = st; zombie.Tics = st.Tics;
+            cats.Add(StateClassifier.Classify(zombie, 0, 0).Cat);
+        }
+        var expect = new[] { AnimCat.Idle, AnimCat.Walk, zombie.Info.Missile != null ? AnimCat.Attack : AnimCat.Melee, AnimCat.Pain, AnimCat.Death };
+        check(cats.SequenceEqual(expect), "game states map to animations", string.Join(", ", cats));
+    }
+
+    private static World Start(GameSession s)
+    {
+        s.NewGame(s.Episodes[0], Skill.Medium);
+        return s.World;
+    }
+
+    private static void SpriteModelsTest(Action<bool, string, string> check, GameSession s, uint[] pal)
+    {
+        // Every pickup and decoration of the first map builds; round ones are turned, weapons lie flat.
+        var w = s.World ?? Start(s);
+        var seen = new HashSet<string>();
+        int built = 0, failed = 0, lathe = 0, flat = 0, relief = 0;
+        string fails = "";
+        foreach (var mo in w.Mobjs)
+        {
+            if (mo.State == null || mo.Info.Flags.HasFlag(MF.CountKill) || mo.Info.Flags.HasFlag(MF.Missile) || mo == w.Player.Mo) continue;
+            string key = mo.State.Sprite + mo.State.Frame;
+            if (!seen.Add(key)) continue;
+            var fr = s.Sprites.GetFrame(mo.State.Sprite, mo.State.Frame);
+            if (fr == null) continue;
+            bool solid = mo.Info.Flags.HasFlag(MF.Solid) && !mo.Info.Flags.HasFlag(MF.Shootable);
+            var m = SpriteModels.Build(fr, mo.State.Sprite, pal, solid, mo.State.Bright, false);
+            if (m == null || m.Lods[0].Faces.Count == 0) { failed++; fails += key + " "; continue; }
+            built++;
+            if (m.Kind == SpriteShape.Lathe) lathe++; else if (m.Kind == SpriteShape.Flat) flat++; else relief++;
+        }
+        check(failed == 0 && built > 5, "items and decorations become micro-voxel solids", $"{built} built ({lathe} turned, {flat} lying, {relief} relief){(failed > 0 ? ", failed: " + fails : "")}");
+
+        // A weapon frame has a front relief at 1/6 pixel.
+        var pistol = s.Sprites.GetFrame("PISG", 0);
+        var wm = SpriteModels.Build(pistol, "PISG", pal, false, false, true);
+        var mesh = wm?.Lods[0];
+        float depth = mesh == null ? 0 : mesh.Max.X - mesh.Min.X;
+        check(mesh != null && mesh.Faces.Count > 20000 && depth > 3, "first-person weapon is a fine relief", mesh == null ? "missing" : $"{mesh.Faces.Count} faces, {depth:0.0} units deep");
     }
 }

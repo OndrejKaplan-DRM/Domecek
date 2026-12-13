@@ -3,77 +3,92 @@ using Domecek.Hud;
 
 namespace Domecek;
 
-/// <summary>Main / episode / skill / pause / options menus, drawn with the WAD's menu graphics when present.</summary>
-internal sealed class Menu
+public enum MenuItemKind { Action, Toggle, Slider, Choice, Info, Header }
+
+/// <summary>
+/// The menus as data: pages of items with live values. The desktop build draws them at the
+/// window's resolution with its own fonts (and the mouse can point and click); the headless
+/// build can still render a simple version into the 320-wide canvas.
+/// </summary>
+public sealed class Menu
 {
-    internal sealed class Item
+    public sealed class Item
     {
-        public string Text, Pic;
+        public string Key;              // English text, translated with Lang.T
+        public string Label;            // literal text (save slots)
+        public string HintKey;
+        public string Detail;           // second column for info pages (key names)
+        public MenuItemKind Kind;
         public Action Act;
         public Func<string> Value;
         public Action<int> Change;
+        public Func<float> Fraction;    // sliders: 0..1
+        public Action<float> SetFraction;
+        public string Text => Label ?? Lang.T(Key);
+        public string Hint => HintKey == null ? null : Lang.T(HintKey);
+        public bool Selectable => Kind != MenuItemKind.Info && Kind != MenuItemKind.Header;
     }
 
-    internal sealed class Page
+    public sealed class Page
     {
-        public string TitlePic, Title;
-        public bool TitleIsPic => TitlePic != null;
-        public int X = 97, Y = 64;
+        public string TitleKey;
+        public string Title => Lang.T(TitleKey);
         public readonly List<Item> Items = new();
         public int Cursor;
         public Page Parent;
-        public bool UsePics = true;
-        public int Spacing = 16;
+        public bool Info;               // key list: two columns, nothing to select but Back
+        public bool Overlay = true;     // darken the game behind
     }
 
     private readonly GameSession _s;
     private Page _page;
-    private int _tics;
+    public int Tics;
     private string _pendingEpisode;
     public bool Active => _page != null;
+    public Page Current => _page;
 
     public Menu(GameSession s) { _s = s; }
 
     public void Close() => _page = null;
 
+    private static Item Act(string key, Action a, string hint = null) => new() { Key = key, Act = a, Kind = MenuItemKind.Action, HintKey = hint };
+
     public void OpenMain()
     {
-        // In the title scene the 3D logo is the title; elsewhere use the WAD's picture.
-        bool logo = _s.State == SessionState.Title && _s.TitleWorld != null;
-        var p = new Page { TitlePic = logo ? null : "M_DOOM", X = 97, Y = logo ? 104 : 72 };
-        p.Items.Add(new Item { Text = "New Game", Pic = "M_NGAME", Act = OpenEpisodes });
-        p.Items.Add(new Item { Text = "Options", Pic = "M_OPTION", Act = () => OpenOptions(p) });
-        p.Items.Add(new Item { Text = "Load Game", Pic = "M_LOADG", Act = () => OpenSlots(false, p) });
-        p.Items.Add(new Item { Text = "Quit Game", Pic = "M_QUITG", Act = () => _s.QuitRequested = true });
+        var p = new Page { TitleKey = null, Overlay = _s.State != SessionState.Title };
+        p.Items.Add(Act("New game", OpenEpisodes));
+        p.Items.Add(Act("Load game", () => OpenSlots(false, p)));
+        p.Items.Add(Act("Options", () => OpenOptions(p)));
+        p.Items.Add(Act("Quit game", () => _s.QuitRequested = true));
         _page = p;
     }
 
     public void OpenPause()
     {
-        var p = new Page { Title = "PAUSED", X = 90, Y = 60, UsePics = false };
-        p.Items.Add(new Item { Text = "Resume", Act = Close });
-        if (_s.State == SessionState.Playing) p.Items.Add(new Item { Text = "Save game", Act = () => OpenSlots(true, p) });
-        p.Items.Add(new Item { Text = "Load game", Act = () => OpenSlots(false, p) });
-        p.Items.Add(new Item { Text = "Restart level", Act = () => { Close(); _s.RestartLevel(); } });
-        p.Items.Add(new Item { Text = "Options", Act = () => OpenOptions(p) });
-        p.Items.Add(new Item { Text = "Quit to title", Act = _s.ToTitle });
-        p.Items.Add(new Item { Text = "Quit game", Act = () => _s.QuitRequested = true });
+        var p = new Page { TitleKey = "Paused" };
+        p.Items.Add(Act("Resume", Close));
+        if (_s.State == SessionState.Playing) p.Items.Add(Act("Save game", () => OpenSlots(true, p)));
+        p.Items.Add(Act("Load game", () => OpenSlots(false, p)));
+        p.Items.Add(Act("Restart level", () => { Close(); _s.RestartLevel(); }));
+        p.Items.Add(Act("Options", () => OpenOptions(p)));
+        p.Items.Add(Act("Quit to title", _s.ToTitle));
+        p.Items.Add(Act("Quit game", () => _s.QuitRequested = true));
         _page = p;
     }
 
     /// <summary>Six save slots; save writes immediately, load restores the game.</summary>
     public void OpenSlots(bool save, Page parent)
     {
-        var p = new Page { Title = save ? "SAVE GAME" : "LOAD GAME", TitlePic = save ? "M_SAVEG" : "M_LOADG", X = 40, Y = 54, UsePics = false, Parent = parent };
+        var p = new Page { TitleKey = save ? "Save game" : "Load game", Parent = parent };
         for (int i = 0; i < GameSession.SaveSlots; i++)
         {
             int slot = i;
             var info = _s.PeekSave(slot);
-            string label = info == null ? $"{slot + 1}. - empty -"
-                : $"{slot + 1}. {info.Map}  {info.LevelTime / 35 / 60}:{info.LevelTime / 35 % 60:D2}  {info.Saved:d.M. HH:mm}";
+            string label = info == null ? $"{slot + 1}.  — {Lang.T("empty")} —"
+                : $"{slot + 1}.  {info.Map}   {info.LevelTime / 35 / 60}:{info.LevelTime / 35 % 60:D2}   {info.Saved:d. M. HH:mm}";
             p.Items.Add(new Item
             {
-                Text = label,
+                Label = label, Kind = MenuItemKind.Action,
                 Act = () =>
                 {
                     if (save) { if (_s.SaveGame(slot)) Close(); }
@@ -81,35 +96,107 @@ internal sealed class Menu
                 },
             });
         }
+        p.Items.Add(Act("Back", () => _page = parent));
         _page = p;
     }
 
-    private static string OnOff(bool b) => b ? "ON" : "OFF";
+    private static string OnOff(bool b) => Lang.T(b ? "On" : "Off");
 
     private void OpenOptions(Page parent)
     {
-        var p = new Page { Title = "OPTIONS", X = 44, Y = 34, UsePics = false, Parent = parent, Spacing = 12 };
-        void Add(string text, Func<string> value, Action<int> change) => p.Items.Add(new Item { Text = text, Value = value, Change = d => { change(d); _s.SaveSettings(); } });
-        Add("Sound volume", () => $"{(int)Math.Round(_s.Sound.MasterVolume * 10)}",
-            d => _s.Sound.MasterVolume = Math.Clamp(_s.Sound.MasterVolume + d * 0.1f, 0f, 1f));
-        Add("Music volume", () => $"{(int)Math.Round(_s.Sound.MusicVolume * 10)}",
-            d => _s.Sound.MusicVolume = Math.Clamp(_s.Sound.MusicVolume + d * 0.1f, 0f, 1f));
-        Add("Mouse speed", () => $"{_s.MouseSensitivity:0.0}",
-            d => _s.MouseSensitivity = Math.Clamp(Math.Round(_s.MouseSensitivity + d * 0.1, 1), 0.1, 5));
-        Add("Mouse look", () => OnOff(_s.MouseLook), _ => _s.MouseLook = !_s.MouseLook);
-        Add("Invert mouse", () => OnOff(_s.InvertMouse), _ => _s.InvertMouse = !_s.InvertMouse);
-        Add("Always run", () => OnOff(_s.AlwaysRun), _ => _s.AlwaysRun = !_s.AlwaysRun);
-        Add("Crouch toggle", () => OnOff(_s.CrouchToggle), _ => _s.CrouchToggle = !_s.CrouchToggle);
-        Add("HUD", () => _s.HudMode.ToString().ToUpperInvariant(), d => _s.HudMode = (HudStyle)(((int)_s.HudMode + d + 3) % 3));
-        Add("Field of view", () => $"{_s.FieldOfView}", d => _s.FieldOfView = Math.Clamp(_s.FieldOfView + d * 5, 70, 120));
-        Add("Depth of field", () => OnOff(_s.DepthOfField), _ => _s.DepthOfField = !_s.DepthOfField);
-        Add("Render scale", () => $"{_s.RenderScale}%", d => _s.RenderScale = Math.Clamp(_s.RenderScale + d * 25, 25, 100));
-        Add("Smart monsters", () => OnOff(_s.SmartMonsters), _ =>
+        var p = new Page { TitleKey = "Options", Parent = parent };
+        p.Items.Add(Act("Controls", () => OpenControls(p)));
+        p.Items.Add(Act("Video", () => OpenVideo(p)));
+        p.Items.Add(Act("Sound", () => OpenSound(p)));
+        p.Items.Add(Act("Game", () => OpenGame(p)));
+        p.Items.Add(Act("Keys", () => OpenKeys(p)));
+        p.Items.Add(Act("Back", () => _page = parent));
+        _page = p;
+    }
+
+    private void Toggle(Page p, string key, Func<bool> get, Action<bool> set, string hint)
+        => p.Items.Add(new Item { Key = key, Kind = MenuItemKind.Toggle, HintKey = hint, Value = () => OnOff(get()), Change = _ => { set(!get()); _s.SaveSettings(); } });
+
+    private void Slider(Page p, string key, Func<double> get, Action<double> set, double min, double max, double step, Func<double, string> show, string hint)
+        => p.Items.Add(new Item
         {
-            _s.SmartMonsters = !_s.SmartMonsters;
-            if (_s.World != null) _s.World.SmartAI = _s.SmartMonsters;
+            Key = key, Kind = MenuItemKind.Slider, HintKey = hint, Value = () => show(get()),
+            Fraction = () => (float)((get() - min) / (max - min)),
+            Change = d => { set(Math.Clamp(Math.Round((get() + d * step) / step) * step, min, max)); _s.SaveSettings(); },
+            SetFraction = f => { set(Math.Clamp(Math.Round((min + f * (max - min)) / step) * step, min, max)); _s.SaveSettings(); },
         });
-        p.Items.Add(new Item { Text = "Back", Act = () => _page = parent });
+
+    private void Choice(Page p, string key, string[] names, Func<int> get, Action<int> set, string hint)
+        => p.Items.Add(new Item
+        {
+            Key = key, Kind = MenuItemKind.Choice, HintKey = hint, Value = () => Lang.T(names[Math.Clamp(get(), 0, names.Length - 1)]),
+            Change = d => { set(((get() + d) % names.Length + names.Length) % names.Length); _s.SaveSettings(); },
+        });
+
+    private void OpenControls(Page parent)
+    {
+        var p = new Page { TitleKey = "Controls", Parent = parent };
+        Slider(p, "Mouse speed", () => _s.MouseSensitivity, v => _s.MouseSensitivity = v, 0.1, 5, 0.1, v => $"{v:0.0}", "How fast the view follows the mouse");
+        Toggle(p, "Mouse look", () => _s.MouseLook, v => _s.MouseLook = v, "Look up and down with the mouse");
+        Toggle(p, "Invert mouse", () => _s.InvertMouse, v => _s.InvertMouse = v, "Moving the mouse up looks down");
+        Toggle(p, "Always run", () => _s.AlwaysRun, v => _s.AlwaysRun = v, "Shift walks instead");
+        Toggle(p, "Crouch toggle", () => _s.CrouchToggle, v => _s.CrouchToggle = v, "Press C once to crouch, again to stand");
+        p.Items.Add(Act("Keys", () => OpenKeys(p)));
+        p.Items.Add(Act("Back", () => _page = parent));
+        _page = p;
+    }
+
+    private void OpenVideo(Page parent)
+    {
+        var p = new Page { TitleKey = "Video", Parent = parent };
+        Choice(p, "HUD", new[] { "Modern", "Minimal", "None" }, () => _s.HudMode switch { HudStyle.Off => 2, HudStyle.Minimal => 1, _ => 0 },
+            v => _s.HudMode = v switch { 2 => HudStyle.Off, 1 => HudStyle.Minimal, _ => HudStyle.Modern }, "Health, armour and ammunition on screen");
+        Slider(p, "Field of view", () => _s.FieldOfView, v => _s.FieldOfView = (int)v, 70, 120, 5, v => $"{v:0}°", "Wider sees more, narrower looks closer");
+        Choice(p, "Surface detail", new[] { "Low", "Medium", "High" }, () => _s.SurfaceDetail, v => _s.SurfaceDetail = v, "Relief of walls and floors: 0.5 cm voxels traced per pixel");
+        Toggle(p, "Depth of field", () => _s.DepthOfField, v => _s.DepthOfField = v, "Slight blur very near and very far");
+        Slider(p, "Render scale", () => _s.RenderScale, v => _s.RenderScale = (int)v, 25, 100, 5, v => $"{v:0} %", "Lower is faster on weak graphics cards");
+        p.Items.Add(Act("Back", () => _page = parent));
+        _page = p;
+    }
+
+    private void OpenSound(Page parent)
+    {
+        var p = new Page { TitleKey = "Sound", Parent = parent };
+        Slider(p, "Sound volume", () => _s.Sound.MasterVolume, v => _s.Sound.MasterVolume = (float)v, 0, 1, 0.05, v => $"{v * 100:0} %", null);
+        Slider(p, "Music volume", () => _s.Sound.MusicVolume, v => _s.Sound.MusicVolume = (float)v, 0, 1, 0.05, v => $"{v * 100:0} %", null);
+        p.Items.Add(Act("Back", () => _page = parent));
+        _page = p;
+    }
+
+    private void OpenGame(Page parent)
+    {
+        var p = new Page { TitleKey = "Game", Parent = parent };
+        Choice(p, "Language", new[] { "Čeština", "English" }, () => (int)Lang.Current, v => Lang.Current = (Language)v, null);
+        Toggle(p, "Smart monsters", () => _s.SmartMonsters, v => { _s.SmartMonsters = v; if (_s.World != null) _s.World.SmartAI = v; },
+            "Enemies flank, dodge and keep out of each other's line of fire");
+        Toggle(p, "Show messages", () => _s.ShowMessages, v => _s.ShowMessages = v, "Pick-up messages and hints");
+        p.Items.Add(Act("Back", () => _page = parent));
+        _page = p;
+    }
+
+    private void OpenKeys(Page parent)
+    {
+        var p = new Page { TitleKey = "Keys", Parent = parent, Info = true };
+        void K(string what, string keys) => p.Items.Add(new Item { Key = what, Detail = keys, Kind = MenuItemKind.Info });
+        K("Move", "W A S D / ↑ ↓ ← →");
+        K("Turn / look", Lang.T("Mouse"));
+        K("Fire", $"{Lang.T("Left button")} / Ctrl");
+        K("Use, open", $"E / F / {Lang.T("Right button")}");
+        K("Jump", Lang.T("Space"));
+        K("Crouch", "C / Ctrl");
+        K("Run", "Shift");
+        K("Weapons", $"1 – 7 / {Lang.T("Wheel")}");
+        K("Map", "Tab");
+        K("Centre the view", "End");
+        K("Quick save / load", "F6 / F9");
+        K("Menu, pause", "Esc");
+        p.Items.Add(Act("Back", () => _page = parent));
+        p.Cursor = p.Items.Count - 1;
         _page = p;
     }
 
@@ -122,84 +209,103 @@ internal sealed class Menu
             OpenSkills(parent);
             return;
         }
-        var p = new Page { TitlePic = "M_EPISOD", X = 48, Y = 63, Parent = parent };
+        var p = new Page { TitleKey = "Choose episode", Parent = parent };
         for (int i = 0; i < _s.Episodes.Count; i++)
         {
             string map = _s.Episodes[i];
-            p.Items.Add(new Item { Text = $"Episode {i + 1}", Pic = $"M_EPI{i + 1}", Act = () => { _pendingEpisode = map; OpenSkills(p); } });
+            p.Items.Add(new Item { Label = $"{Lang.T("Episode")} {i + 1}", Kind = MenuItemKind.Action, Act = () => { _pendingEpisode = map; OpenSkills(p); } });
         }
+        p.Items.Add(Act("Back", () => _page = parent));
         _page = p;
     }
 
     private void OpenSkills(Page parent)
     {
-        var p = new Page { TitlePic = "M_SKILL", X = 48, Y = 63, Parent = parent, Cursor = 2 };
-        string[] pics = { "M_JKILL", "M_ROUGH", "M_HURT", "M_ULTRA", "M_NMARE" };
+        var p = new Page { TitleKey = "Difficulty", Parent = parent, Cursor = 2 };
         string[] names = { "I'm too young to die", "Hey, not too rough", "Hurt me plenty", "Ultra-Violence", "Nightmare!" };
+        string[] hints = { "Lots of health, gentle enemies", "A little easier than normal", "The intended challenge", "Faster, angrier, more of them", "Fast respawning monsters. Not fair." };
         for (int i = 0; i < 5; i++)
         {
             var skill = (Skill)(i + 1);
-            p.Items.Add(new Item { Text = names[i], Pic = pics[i], Act = () => { Close(); _s.NewGame(_pendingEpisode, skill); } });
+            p.Items.Add(Act(names[i], () => { Close(); _s.NewGame(_pendingEpisode, skill); }, hints[i]));
         }
+        p.Items.Add(Act("Back", () => _page = parent));
         _page = p;
+    }
+
+    private void Move(Page p, int dir)
+    {
+        int n = p.Items.Count;
+        for (int k = 0; k < n; k++)
+        {
+            p.Cursor = (p.Cursor + dir + n) % n;
+            if (p.Items[p.Cursor].Selectable) break;
+        }
     }
 
     public void Key(MenuKey k)
     {
         var p = _page;
         if (p == null) return;
+        var it = p.Items[Math.Clamp(p.Cursor, 0, p.Items.Count - 1)];
         switch (k)
         {
-            case MenuKey.Up: p.Cursor = (p.Cursor + p.Items.Count - 1) % p.Items.Count; _s.Sound.Start("pstop", null, 0, 0); break;
-            case MenuKey.Down: p.Cursor = (p.Cursor + 1) % p.Items.Count; _s.Sound.Start("pstop", null, 0, 0); break;
-            case MenuKey.Left: p.Items[p.Cursor].Change?.Invoke(-1); _s.Sound.Start("stnmov", null, 0, 0); break;
-            case MenuKey.Right: p.Items[p.Cursor].Change?.Invoke(1); _s.Sound.Start("stnmov", null, 0, 0); break;
+            case MenuKey.Up: Move(p, -1); _s.Sound.Start("pstop", null, 0, 0); break;
+            case MenuKey.Down: Move(p, 1); _s.Sound.Start("pstop", null, 0, 0); break;
+            case MenuKey.Left: if (it.Change != null) { it.Change(-1); _s.Sound.Start("stnmov", null, 0, 0); } break;
+            case MenuKey.Right: if (it.Change != null) { it.Change(1); _s.Sound.Start("stnmov", null, 0, 0); } break;
             case MenuKey.Enter:
-            {
-                var it = p.Items[p.Cursor];
+                if (!it.Selectable) break;
                 _s.Sound.Start("pistol", null, 0, 0);
                 if (it.Act != null) it.Act();
                 else it.Change?.Invoke(1);
                 break;
-            }
             case MenuKey.Back:
                 _s.Sound.Start("swtchx", null, 0, 0);
                 if (p.Parent != null) _page = p.Parent;
-                else if (_s.State == SessionState.Playing || _s.State == SessionState.Intermission) Close();
                 else Close();
                 break;
         }
     }
 
-    public void Tick() => _tics++;
+    /// <summary>The mouse is over item i.</summary>
+    public void Hover(int i)
+    {
+        var p = _page;
+        if (p == null || i < 0 || i >= p.Items.Count || !p.Items[i].Selectable || p.Cursor == i) return;
+        p.Cursor = i;
+        _s.Sound.Start("pstop", null, 0, 0);
+    }
 
+    /// <summary>Click on item i; for sliders, <paramref name="fraction"/> is where on the bar.</summary>
+    public void Click(int i, float? fraction = null, int side = 0)
+    {
+        var p = _page;
+        if (p == null || i < 0 || i >= p.Items.Count || !p.Items[i].Selectable) return;
+        p.Cursor = i;
+        var it = p.Items[i];
+        if (fraction.HasValue && it.SetFraction != null) { it.SetFraction(fraction.Value); _s.Sound.Start("stnmov", null, 0, 0); return; }
+        if (side != 0 && it.Change != null) { it.Change(side); _s.Sound.Start("stnmov", null, 0, 0); return; }
+        Key(MenuKey.Enter);
+    }
+
+    public void Tick() => Tics++;
+
+    /// <summary>A plain rendition into the 320-wide canvas (headless builds and tests).</summary>
     public void Draw(Canvas c)
     {
         var p = _page;
-        c.OffsetX = 0;
-        if (_s.State != SessionState.Title || p.TitlePic != null) c.Darken(0, 0, c.VirtualWidth, 200, _s.Palette.Colormaps[16], 120);
         c.OffsetX = c.Center320;
-        if (p.TitlePic != null && c.Pic(p.TitlePic) != null)
-        {
-            var tp = c.Pic(p.TitlePic);
-            int tx = p.TitlePic switch { "M_DOOM" => 94, "M_SAVEG" or "M_LOADG" => 72, _ => 54 };
-            int ty = p.TitlePic switch { "M_DOOM" => 2, "M_SAVEG" or "M_LOADG" => 28, _ => 38 };
-            c.DrawPatch(tp, tx, ty);
-        }
-        else if (p.Title != null) c.DrawTextCentered(p.Title, p.Y - 20);
-
+        int y = 40;
+        if (p.Title != null) { c.DrawTextCentered(p.Title.ToUpperInvariant(), 20); }
         for (int i = 0; i < p.Items.Count; i++)
         {
             var it = p.Items[i];
-            int y = p.Y + i * p.Spacing;
-            var pic = p.UsePics && it.Pic != null ? c.Pic(it.Pic) : null;
-            if (pic != null) c.DrawPatch(pic, p.X, y);
-            else c.DrawText(it.Text, p.X, y + 3);
-            if (it.Value != null) c.DrawText(it.Value(), 236, y + 3);
+            c.DrawText((i == p.Cursor ? "> " : "  ") + it.Text, 60, y);
+            string v = it.Value?.Invoke() ?? it.Detail;
+            if (v != null) c.DrawText(v, 200, y);
+            y += 11;
         }
-        var skull = c.Pic((_tics / 8) % 2 == 0 ? "M_SKULL1" : "M_SKULL2");
-        if (skull != null && p.Spacing >= 16) c.DrawPatch(skull, p.X - 32, p.Y - 5 + p.Cursor * p.Spacing);
-        else c.DrawText(">", p.X - 12, p.Y + 3 + p.Cursor * p.Spacing);
         c.OffsetX = 0;
     }
 }
