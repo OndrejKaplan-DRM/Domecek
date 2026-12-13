@@ -84,6 +84,67 @@ internal sealed unsafe class FaceVao : IDisposable
     }
 }
 
+/// <summary>Per-frame surface triangles (see <see cref="SurfaceBuilder"/> for the vertex layout).</summary>
+internal sealed unsafe class SurfaceVbo : IDisposable
+{
+    private uint _vao, _vbo;
+    private int _capacity, _count;
+    private readonly int[] _loc;
+    private static readonly (string name, int size)[] Attrs =
+        { ("aPos", 3), ("aUv", 2), ("aT", 3), ("aB", 3), ("aN", 3), ("aRect", 4), ("aParam", 4), ("aBounds", 4) };
+    private const int GlFloat = 0x1406;
+
+    public SurfaceVbo(Shader sh)
+    {
+        _loc = Attrs.Select(a => Raylib.GetShaderLocationAttrib(sh, a.name)).ToArray();
+    }
+
+    public void Upload(float[] data, int vertices)
+    {
+        if (vertices > _capacity) Recreate(Math.Max(16384, vertices * 3 / 2));
+        _count = vertices;
+        if (vertices == 0) return;
+        fixed (float* p = data) Rlgl.UpdateVertexBuffer(_vbo, p, vertices * SurfaceBuilder.Floats * 4, 0);
+    }
+
+    private void Recreate(int capacity)
+    {
+        Dispose();
+        _capacity = capacity;
+        _vao = Rlgl.LoadVertexArray();
+        Rlgl.EnableVertexArray(_vao);
+        _vbo = Rlgl.LoadVertexBuffer(null, capacity * SurfaceBuilder.Floats * 4, true);
+        int off = 0, stride = SurfaceBuilder.Floats * 4;
+        for (int i = 0; i < Attrs.Length; i++)
+        {
+            if (_loc[i] >= 0)
+            {
+                Rlgl.SetVertexAttribute((uint)_loc[i], Attrs[i].size, GlFloat, false, stride, off);
+                Rlgl.EnableVertexAttribute((uint)_loc[i]);
+            }
+            off += Attrs[i].size * 4;
+        }
+        Rlgl.DisableVertexArray();
+    }
+
+    public void Draw()
+    {
+        if (_count == 0) return;
+        Rlgl.EnableVertexArray(_vao);
+        Rlgl.DrawVertexArray(0, _count);
+        Rlgl.DisableVertexArray();
+    }
+
+    public void Dispose()
+    {
+        if (_vao == 0) return;
+        Rlgl.UnloadVertexBuffer(_vbo);
+        Rlgl.UnloadVertexArray(_vao);
+        _vao = _vbo = 0;
+        _capacity = 0;
+    }
+}
+
 internal static unsafe class Gpu
 {
     public static Texture2D Texture(uint[] rgba, int w, int h, TextureFilter filter = TextureFilter.Point)
@@ -216,7 +277,7 @@ internal sealed class ModelCache : IDisposable
         {
             var fr = _sprites.GetFrame(sprite, frame);
             if (fr == null) { _ready[key] = null; return null; }
-            _queue.Add((key, fr, weapon ? 1f : VoxelConst.ModelSize, solidDecoration, weapon));
+            _queue.Add((key, fr, weapon ? 1f : 2f, solidDecoration, weapon));
         }
         return null;
     }

@@ -170,6 +170,14 @@ public sealed class TextureSet
         }
     }
 
+    /// <summary>All frames of the animation that contains this wall texture or flat (empty if none).</summary>
+    public IEnumerable<int> AnimationFrames(int id, bool flat)
+    {
+        foreach (var (first, last, fl) in _anims)
+            if (fl == flat && id >= first && id <= last)
+                for (int i = first; i <= last; i++) yield return i;
+    }
+
     private void SetupSwitches()
     {
         foreach (var kv in _wallIndex)

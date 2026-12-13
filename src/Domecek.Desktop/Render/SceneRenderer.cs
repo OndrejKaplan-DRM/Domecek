@@ -19,26 +19,36 @@ internal sealed unsafe class SceneRenderer : IDisposable
     private Shader _world, _model, _sky, _bill, _post;
     private readonly Dictionary<(uint, string), int> _loc = new();
 
-    private readonly MaterialAtlas _atlas;
-    private Texture2D _atlasTex, _tableTex, _lightTex, _skyTex;
-    private readonly float[] _table;
-    private byte[] _lightBuf = Array.Empty<byte>();
+    private Texture2D _surfTex, _skyTex, _noiseTex;
+
+    /// <summary>Tiling noise for the micro-voxel grain: r, a white; g, b smoothed over ~3 and ~9 voxels.</summary>
+    private static uint[] MakeNoise()
+    {
+        const int n = 256;
+        var rng = new Random(1234);
+        float[] White() { var a = new float[n * n]; for (int i = 0; i < a.Length; i++) a[i] = (float)rng.NextDouble(); return a; }
+        float[] Smooth(float sigma)
+        {
+            var b = SurfaceAtlas.WrapBlur(White(), n, n, sigma);
+            float mn = b.Min(), mx = b.Max();
+            for (int i = 0; i < b.Length; i++) b[i] = (b[i] - mn) / Math.Max(1e-6f, mx - mn);
+            return b;
+        }
+        float[] r = White(), g = Smooth(1.2f), bl = Smooth(3.5f), a = White();
+        var px = new uint[n * n];
+        for (int i = 0; i < px.Length; i++)
+            px[i] = (uint)(r[i] * 255) | (uint)(g[i] * 255) << 8 | (uint)(bl[i] * 255) << 16 | (uint)(a[i] * 255) << 24;
+        return px;
+    }
     private string _skyName;
 
     private World _w;
-    private VoxelWorld _vw;
-    private WorldMesher _mesher;
-    private sealed class ChunkGpu { public FaceVao Solid, Sky; public Vector3 Min, Max; public int[] Sectors; }
+    private MapGeometry _geo;
+    private SurfaceAtlas _surfAtlas;
+    private SurfaceBuilder _surfaces;
+    private SurfaceVbo _vbo;
     private PortalCuller _culler;
     public int DrawnFaces, DrawnChunks;
-    private ChunkGpu[] _chunks = Array.Empty<ChunkGpu>();
-    private readonly Dictionary<int, HashSet<int>> _lineChunks = new();
-    private List<int>[] _sectorChunks = Array.Empty<List<int>>();
-    private sealed class SlabGpu { public WorldMesher.Slab Data; public FaceVao Solid, Sky; }
-    private SlabGpu[] _floorSlab = Array.Empty<SlabGpu>(), _ceilSlab = Array.Empty<SlabGpu>();
-    private int[] _sideTex = Array.Empty<int>();
-    private int[] _sectorPics = Array.Empty<int>();
-    private double[] _lastF = Array.Empty<double>(), _lastC = Array.Empty<double>();
 
     private readonly ModelCache _models;
     private readonly Dictionary<Patch, Texture2D> _patchTex = new();
@@ -55,23 +65,19 @@ internal sealed unsafe class SceneRenderer : IDisposable
     {
         _s = s;
         _pal = s.Palette.Rgba[0];
-        _world = Load(Shaders.WorldVs, Shaders.WorldFs);
+        _world = Load(Shaders.SurfaceVs, Shaders.SurfaceFs);
         _model = Load(Shaders.ModelVs, Shaders.ModelFs);
-        _sky = Load(Shaders.SkyVs, Shaders.SkyFs);
+        _sky = Load(null, Shaders.SkyFs);
         _bill = Load(Shaders.BillboardVs, Shaders.BillboardFs);
         _post = Raylib.LoadShaderFromMemory(null, Shaders.PostFs);
-        foreach (var sh in new[] { _world, _model, _sky })
+        foreach (var sh in new[] { _world, _model })
         {
             Raylib.SetShaderValue(sh, Loc(sh, "texture0"), 0, ShaderUniformDataType.Int);
             Raylib.SetShaderValue(sh, Loc(sh, "texture1"), 1, ShaderUniformDataType.Int);
             Raylib.SetShaderValue(sh, Loc(sh, "texture2"), 2, ShaderUniformDataType.Int);
         }
-        _atlas = new MaterialAtlas(s.Materials);
-        _atlasTex = Gpu.Texture(_atlas.Pixels, _atlas.Width, _atlas.Height);
-        int nm = _atlas.Rects.Length;
-        int rows = (nm + 255) / 256;
-        _table = new float[256 * rows * 4];
-        _tableTex = Gpu.FloatTexture(_table, 256, rows);
+        _vbo = new SurfaceVbo(_world);
+        _noiseTex = Gpu.Texture(MakeNoise(), 256, 256);
         _models = new ModelCache(s.Sprites, _pal);
         _logoModel = ModelBuilder.Logo(2);
     }
@@ -82,7 +88,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
     private static Shader Load(string vs, string fs)
     {
         var sh = Raylib.LoadShaderFromMemory(vs, fs);
-        if (sh.Id == 0 || sh.Id == Rlgl.GetShaderIdDefault()) throw new InvalidOperationException("A shader failed to compile (see the log above). The GPU needs OpenGL 3.3.");
+        if (sh.Id == 0 || (vs != null && sh.Id == Rlgl.GetShaderIdDefault())) throw new InvalidOperationException("A shader failed to compile (see the log above). The GPU needs OpenGL 3.3.");
         return sh;
     }
 
@@ -107,186 +113,47 @@ internal sealed unsafe class SceneRenderer : IDisposable
     {
         if (w == _w) return;
         var sw = System.Diagnostics.Stopwatch.StartNew();
-        bool reuse = _vw != null && _w != null && _vw.TryRebind(w.Level);
+        bool sameMap = _w != null && _geo != null && _w.Level.Name == w.Level.Name && _w.Level.Lines.Length == w.Level.Lines.Length;
         _w = w;
-        if (!reuse)
-        {
-            FreeLevel();
-            _vw = new VoxelWorld(w.Level, _s.Textures, _s.Materials);
-            _mesher = new WorldMesher(_vw);
-            BuildAllChunks();
-        }
-        int ns = w.Level.Sectors.Length;
+        _geo = new MapGeometry(w.Level);
         _culler = new PortalCuller(w.Level);
-        _floorSlab = new SlabGpu[ns]; _ceilSlab = new SlabGpu[ns];
-        foreach (var m in _vw.MoverList) BuildSlabs(m);
-        _sideTex = new int[w.Level.Sides.Length * 3];
-        for (int i = 0; i < w.Level.Sides.Length; i++) SnapshotSide(i);
-        _sectorPics = new int[ns * 2];
-        _lastF = new double[ns]; _lastC = new double[ns];
-        for (int i = 0; i < ns; i++)
+        if (!sameMap)
         {
-            _sectorPics[i * 2] = w.Level.Sectors[i].FloorPic; _sectorPics[i * 2 + 1] = w.Level.Sectors[i].CeilingPic;
-            _lastF[i] = w.Level.Sectors[i].FloorHeight; _lastC[i] = w.Level.Sectors[i].CeilingHeight;
+            _surfAtlas = new SurfaceAtlas(_s.Textures, _s.Palette, w.Level);
+            if (_surfTex.Id != 0) Raylib.UnloadTexture(_surfTex);
+            _surfTex = Gpu.Texture(_surfAtlas.Pixels, _surfAtlas.Width, _surfAtlas.Height);
+            Raylib.GenTextureMipmaps(ref _surfTex);
+            Raylib.SetTextureFilter(_surfTex, TextureFilter.Trilinear);
         }
-        _sectorChunks = new List<int>[ns];
-        for (int i = 0; i < ns; i++) _sectorChunks[i] = new List<int>();
-        var seen = new HashSet<(int, int)>();
-        for (int j = 0; j < _vw.Ny; j++)
-            for (int i = 0; i < _vw.Nx; i++)
-            {
-                int s = _vw.ColSector[i + j * _vw.Nx];
-                if (s < 0) continue;
-                for (int kc = 0; kc < _vw.Cz; kc++)
-                {
-                    int c = (i >> 5) + (j >> 5) * _vw.Cx + kc * _vw.Cx * _vw.Cy;
-                    if (_vw.Chunks[c] != null && seen.Add((s, c))) _sectorChunks[s].Add(c);
-                }
-            }
-        if (_lightBuf.Length < 256 * ((ns + 255) / 256))
+        else
         {
-            if (_lightTex.Id != 0) Raylib.UnloadTexture(_lightTex);
-            _lightBuf = new byte[256 * ((ns + 255) / 256)];
-            _lightTex = Gpu.ByteTexture(_lightBuf, 256, (ns + 255) / 256);
+            // Same map in another World (title scene → new game): the atlas still fits.
+            _surfAtlas = new SurfaceAtlas(_s.Textures, _s.Palette, w.Level);
         }
-        // Prepare models of everything already in the map.
+        _surfaces = new SurfaceBuilder(_geo, _surfAtlas);
         foreach (var mo in w.Mobjs)
             if (mo.State != null && !mo.Info.Flags.HasFlag(MF.Missile))
                 _models.Get(mo.State.Sprite, mo.State.Frame, IsSolidDeco(mo.Info));
         LastBuildMs = sw.Elapsed.TotalMilliseconds;
-        Status = $"{w.Level.Name}: {_vw.AllocatedChunks} chunks, built in {LastBuildMs:0} ms{(reuse ? " (reused)" : "")}";
-    }
-
-    private void BuildAllChunks()
-    {
-        var meshes = new ChunkMesh[_vw.Chunks.Length];
-        Parallel.For(0, _vw.Chunks.Length, c => { if (_vw.Chunks[c] != null) meshes[c] = _mesher.BuildChunk(c); });
-        _chunks = new ChunkGpu[_vw.Chunks.Length];
-        _lineChunks.Clear();
-        for (int c = 0; c < meshes.Length; c++) if (meshes[c] != null) Upload(meshes[c]);
-    }
-
-    private void Upload(ChunkMesh cm)
-    {
-        var old = _chunks[cm.Index];
-        old?.Solid?.Dispose(); old?.Sky?.Dispose();
-        _chunks[cm.Index] = new ChunkGpu
-        {
-            Solid = new FaceVao(cm.Solid, cm.DirStart), Sky = new FaceVao(cm.Sky),
-            Min = new Vector3(cm.MinX, cm.MinY, cm.MinZ), Max = new Vector3(cm.MaxX, cm.MaxY, cm.MaxZ),
-            Sectors = cm.Sectors.ToArray(),
-        };
-        foreach (int l in cm.Lines)
-        {
-            if (!_lineChunks.TryGetValue(l, out var set)) _lineChunks[l] = set = new HashSet<int>();
-            set.Add(cm.Index);
-        }
-    }
-
-    private void Remesh(IEnumerable<int> chunks)
-    {
-        foreach (int c in chunks.Distinct())
-        {
-            if (c < 0 || c >= _vw.Chunks.Length) continue;
-            if (c >= _chunks.Length) Array.Resize(ref _chunks, _vw.Chunks.Length);
-            Upload(_mesher.BuildChunk(c));
-        }
-    }
-
-    private void BuildSlabs(MoverInfo m)
-    {
-        foreach (bool floor in new[] { true, false })
-        {
-            var arr = floor ? _floorSlab : _ceilSlab;
-            var old = arr[m.Sector];
-            old?.Solid.Dispose(); old?.Sky.Dispose();
-            var d = _mesher.BuildSlab(m, floor);
-            arr[m.Sector] = new SlabGpu { Data = d, Solid = new FaceVao(d.Solid), Sky = new FaceVao(d.Sky) };
-        }
-    }
-
-    private void SnapshotSide(int i)
-    {
-        var sd = _w.Level.Sides[i];
-        _sideTex[i * 3] = sd.TopTexture; _sideTex[i * 3 + 1] = sd.MidTexture; _sideTex[i * 3 + 2] = sd.BottomTexture;
-    }
-
-    /// <summary>Reacts to switches, texture changes and sectors moving outside their predicted range.</summary>
-    private void UpdateGeometry()
-    {
-        var lvl = _w.Level;
-        var dirty = new List<int>();
-        var slabs = new HashSet<int>();
-        for (int i = 0; i < lvl.Sectors.Length; i++)
-        {
-            var sec = lvl.Sectors[i];
-            if (sec.FloorHeight != _lastF[i] || sec.CeilingHeight != _lastC[i])
-            {
-                _lastF[i] = sec.FloorHeight; _lastC[i] = sec.CeilingHeight;
-                bool wasMover = _vw.Movers[i] != null;
-                var d = _vw.EnsureRange(sec);
-                if (d.Count > 0 || !wasMover) { dirty.AddRange(d); slabs.Add(i); }
-            }
-            if (sec.FloorPic != _sectorPics[i * 2] || sec.CeilingPic != _sectorPics[i * 2 + 1])
-            {
-                _sectorPics[i * 2] = sec.FloorPic; _sectorPics[i * 2 + 1] = sec.CeilingPic;
-                dirty.AddRange(_sectorChunks[i]);
-                if (_vw.Movers[i] != null) slabs.Add(i);
-                foreach (var l in sec.Lines)
-                {
-                    var o = l.FrontSector == sec ? l.BackSector : l.FrontSector;
-                    if (o != null && _vw.Movers[o.Index] != null) slabs.Add(o.Index);
-                }
-            }
-        }
-        for (int i = 0; i < lvl.Sides.Length; i++)
-        {
-            var sd = lvl.Sides[i];
-            if (sd.TopTexture == _sideTex[i * 3] && sd.MidTexture == _sideTex[i * 3 + 1] && sd.BottomTexture == _sideTex[i * 3 + 2]) continue;
-            SnapshotSide(i);
-            foreach (var l in lvl.Lines)
-            {
-                if (l.Front != sd && l.Back != sd) continue;
-                if (_lineChunks.TryGetValue(l.Index, out var set)) dirty.AddRange(set);
-                for (int s = 0; s < _floorSlab.Length; s++)
-                    if ((_floorSlab[s]?.Data.Lines.Contains(l.Index) ?? false) || (_ceilSlab[s]?.Data.Lines.Contains(l.Index) ?? false)) slabs.Add(s);
-            }
-        }
-        if (dirty.Count > 0) Remesh(dirty);
-        foreach (int s in slabs) if (_vw.Movers[s] != null) BuildSlabs(_vw.Movers[s]);
-    }
-
-    private void FreeLevel()
-    {
-        foreach (var c in _chunks) { c?.Solid?.Dispose(); c?.Sky?.Dispose(); }
-        foreach (var s in _floorSlab.Concat(_ceilSlab)) { s?.Solid.Dispose(); s?.Sky.Dispose(); }
-        _chunks = Array.Empty<ChunkGpu>();
-        _floorSlab = _ceilSlab = Array.Empty<SlabGpu>();
+        Status = $"{w.Level.Name}: {_geo.Polys.Length} subsectors, atlas {_surfAtlas.Width}×{_surfAtlas.Height}, {LastBuildMs:0} ms";
     }
 
     private static bool IsSolidDeco(MobjInfo info) => info.Flags.HasFlag(MF.Solid) && !info.Flags.HasFlag(MF.Shootable) || info.Name == "Barrel";
 
     // ------------------------------------------------------------------ per-frame state
 
-    private void UploadTables(World w)
+    private void UploadSky(World w)
     {
-        _atlas.FillTable(_table, _s.Textures.WallTranslation, _s.Textures.FlatTranslation);
-        Raylib.UpdateTexture(_tableTex, _table);
-        var secs = w.Level.Sectors;
-        for (int i = 0; i < secs.Length; i++) _lightBuf[i] = (byte)Math.Clamp(secs[i].LightLevel, 0, 255);
-        Raylib.UpdateTexture(_lightTex, _lightBuf);
         string sky = GameSession.SkyTexture(w.Level.Name);
-        if (sky != _skyName)
-        {
-            if (_skyTex.Id != 0) Raylib.UnloadTexture(_skyTex);
-            int ti = Math.Max(0, _s.Textures.TextureNum(sky));
-            var t = _s.Textures.Walls[ti];
-            var px = new uint[t.Width * t.Height];
-            for (int x = 0; x < t.Width; x++) for (int y = 0; y < t.Height; y++) px[y * t.Width + x] = _pal[t.Pixels[x * t.Height + y]] | 0xFF000000u;
-            _skyTex = Gpu.Texture(px, t.Width, t.Height, TextureFilter.Bilinear);
-            Raylib.SetTextureWrap(_skyTex, TextureWrap.Repeat);
-            _skyName = sky;
-        }
+        if (sky == _skyName) return;
+        if (_skyTex.Id != 0) Raylib.UnloadTexture(_skyTex);
+        int ti = Math.Max(0, _s.Textures.TextureNum(sky));
+        var t = _s.Textures.Walls[ti];
+        var px = new uint[t.Width * t.Height];
+        for (int x = 0; x < t.Width; x++) for (int y = 0; y < t.Height; y++) px[y * t.Width + x] = _pal[t.Pixels[x * t.Height + y]] | 0xFF000000u;
+        _skyTex = Gpu.Texture(px, t.Width, t.Height, TextureFilter.Bilinear);
+        Raylib.SetTextureWrap(_skyTex, TextureWrap.Repeat);
+        _skyName = sky;
     }
 
     private readonly Vector4[] _dlPos = new Vector4[16], _dlCol = new Vector4[16];
@@ -368,9 +235,8 @@ internal sealed unsafe class SceneRenderer : IDisposable
         if (v.World == null) { Raylib.ClearBackground(Color.Black); return; }
         long a0 = System.Diagnostics.Stopwatch.GetTimestamp();
         EnsureLevel(v.World);
-        UpdateGeometry();
         long a1 = System.Diagnostics.Stopwatch.GetTimestamp();
-        UploadTables(v.World);
+        UploadSky(v.World);
         _models.Upload();
         var player = v.World == _s.World ? _s.Player : null;
         CollectLights(v, player);
@@ -399,6 +265,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         Raylib.BeginTextureMode(_sceneRt);
         Raylib.ClearBackground(new Color(0, 0, 0, 255));
         Rlgl.SetClipPlanes(2, 12000);
+        DrawSky(cam, eye);
         Raylib.BeginMode3D(cam);
         Rlgl.DrawRenderBatchActive();
         Rlgl.DisableColorBlend();
@@ -465,77 +332,45 @@ internal sealed unsafe class SceneRenderer : IDisposable
         if (lp >= 0) Raylib.SetShaderValueV(sh, lp, _dlPos, ShaderUniformDataType.Vec4, 16);
         if (lc >= 0) Raylib.SetShaderValueV(sh, lc, _dlCol, ShaderUniformDataType.Vec4, 16);
         bool dof = _s.DepthOfField;
-        F4(sh, "dof", dof ? new Vector4(44, 6, 1500, 4200) : new Vector4(-1, -2, 1e6f, 2e6f));
+        F4(sh, "dof", dof ? new Vector4(20, 3, 1600, 4600) : new Vector4(-1, -2, 1e6f, 2e6f));
+    }
+
+    private void DrawSky(Camera3D cam, Vector3 eye)
+    {
+        // Same projection as the 3D pass, so the reconstructed rays match the world.
+        float aspect = (float)_rtW / _rtH;
+        var proj = Raymath.MatrixPerspective(cam.FovY * MathF.PI / 180f, aspect, 2, 12000);
+        var view = Raymath.MatrixLookAt(cam.Position, cam.Target, cam.Up);
+        var inv = Raymath.MatrixInvert(Raymath.MatrixMultiply(view, proj));
+        Rlgl.DisableColorBlend();
+        Raylib.BeginShaderMode(_sky);
+        M(_sky, "invVP", inv);
+        F2(_sky, "viewSize", new Vector2(_rtW, _rtH));
+        F3(_sky, "camPos", eye);
+        F2(_sky, "skySize", new Vector2(_skyTex.Width, _skyTex.Height));
+        Raylib.DrawTexturePro(_skyTex, new Rectangle(0, 0, 1, 1), new Rectangle(0, 0, _rtW, _rtH), Vector2.Zero, 0, Color.White);
+        Raylib.EndShaderMode();
+        Rlgl.EnableColorBlend();
     }
 
     private void DrawWorld(ViewState v, Matrix4x4 vp, Vector3 eye, Player player)
     {
-        var vw = _vw;
-        var origin = new Vector3((float)vw.Ox, (float)vw.Oz, (float)-vw.Oy);
         double hfov = _s.FieldOfView * Math.PI / 180;
         double aspect = (double)_rtW / _rtH;
         double halfH = Math.Atan(Math.Tan(hfov / 2) / (16.0 / 9.0) * aspect);
         _vis = _culler.Compute(v.X, v.Y, v.Yaw, halfH);
-        var visible = new List<ChunkGpu>(512);
-        foreach (var c in _chunks)
-        {
-            if (c == null || (c.Solid.Count == 0 && c.Sky.Count == 0)) continue;
-            bool any = false;
-            foreach (int s in c.Sectors) if (_vis[s]) { any = true; break; }
-            if (any && Gpu.BoxVisible(vp, c.Min, c.Max)) visible.Add(c);
-        }
-        DrawnChunks = visible.Count; DrawnFaces = 0;
-
-        // Sky faces
-        Rlgl.EnableShader(_sky.Id);
-        M(_sky, "mvp", vp); M(_sky, "matModel", Matrix4x4.Identity);
-        F3(_sky, "origin", origin); F(_sky, "cellSize", VoxelWorld.S); F3(_sky, "offset", Vector3.Zero);
-        F3(_sky, "camPos", eye); F2(_sky, "skySize", new Vector2(_skyTex.Width, _skyTex.Height));
-        Gpu.Bind(0, _skyTex);
-        foreach (var c in visible) c.Sky.Draw();
-        DrawSlabs(_sky, true, origin, v);
-
-        // Textured faces
+        _surfaces.Build(_vis, _frac, _s.Textures.SkyFlat);
+        DrawnFaces = _surfaces.Vertices / 3; DrawnChunks = _surfaces.Walls;
+        _vbo.Upload(_surfaces.Data, _surfaces.Vertices);
         Rlgl.EnableShader(_world.Id);
-        M(_world, "mvp", vp); M(_world, "matModel", Matrix4x4.Identity);
-        F3(_world, "origin", origin); F(_world, "cellSize", VoxelWorld.S); F3(_world, "offset", Vector3.Zero);
+        M(_world, "mvp", vp);
         Common(_world, eye, player);
-        Gpu.Bind(0, _atlasTex); Gpu.Bind(1, _tableTex); Gpu.Bind(2, _lightTex);
-        foreach (var c in visible)
-        {
-            // Whole direction buckets that face away from the camera are skipped.
-            if (eye.X > c.Min.X) DrawnFaces += c.Solid.DrawRange(0);
-            if (eye.X < c.Max.X) DrawnFaces += c.Solid.DrawRange(1);
-            if (eye.Y > c.Min.Y) DrawnFaces += c.Solid.DrawRange(2);
-            if (eye.Y < c.Max.Y) DrawnFaces += c.Solid.DrawRange(3);
-            if (eye.Z > c.Min.Z) DrawnFaces += c.Solid.DrawRange(4);
-            if (eye.Z < c.Max.Z) DrawnFaces += c.Solid.DrawRange(5);
-        }
-        DrawSlabs(_world, false, origin, v);
+        F2(_world, "atlasSize", new Vector2(_surfAtlas.Width, _surfAtlas.Height));
+        Gpu.Bind(0, _surfTex);
+        Gpu.Bind(1, _noiseTex);
+        _vbo.Draw();
         Gpu.UnbindAll();
         Rlgl.DisableShader();
-    }
-
-    private void DrawSlabs(Shader sh, bool sky, Vector3 origin, ViewState v)
-    {
-        double frac = _frac;
-        foreach (var m in _vw.MoverList)
-        {
-            if (_vis != null && !_vis[m.Sector]) continue;
-            var sec = _w.Level.Sectors[m.Sector];
-            for (int f = 0; f < 2; f++)
-            {
-                var slab = f == 0 ? _floorSlab[m.Sector] : _ceilSlab[m.Sector];
-                if (slab == null) continue;
-                var vao = sky ? slab.Sky : slab.Solid;
-                if (vao.Count == 0) continue;
-                double cur = f == 0 ? Lerp(sec.PFloor, sec.FloorHeight, frac) : Lerp(sec.PCeiling, sec.CeilingHeight, frac);
-                double build = f == 0 ? m.F0 : m.C0;
-                F3(sh, "origin", new Vector3(origin.X, (float)(slab.Data.Z0 + cur - build), origin.Z));
-                vao.Draw();
-            }
-        }
-        F3(sh, "origin", origin);
     }
 
     private double _frac;
@@ -590,7 +425,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
         // Projectiles and effects: camera-facing sprites (upright, like the original).
         Raylib.BeginShaderMode(_bill);
         F3(_bill, "camPos", eye);
-        F4(_bill, "dof", _s.DepthOfField ? new Vector4(44, 6, 1500, 4200) : new Vector4(-1, -2, 1e6f, 2e6f));
+        F4(_bill, "dof", _s.DepthOfField ? new Vector4(20, 3, 1600, 4600) : new Vector4(-1, -2, 1e6f, 2e6f));
         var right = new Vector3((float)Math.Sin(v.Yaw), 0, (float)Math.Cos(v.Yaw));
         foreach (var (mo, x, y, z) in billboards)
         {
@@ -603,7 +438,7 @@ internal sealed unsafe class SceneRenderer : IDisposable
             bool flip = fr.Flip[rot];
             var tex = PatchTex(p);
             double dist = Math.Sqrt((x - v.X) * (x - v.X) + (y - v.Y) * (y - v.Y));
-            double b = mo.State.Bright || _s.LightAmp ? 1 : VoxelRaycaster.DoomLight(Math.Min(255, mo.Sector.LightLevel + (player?.ExtraLight ?? 0) * 16), dist);
+            double b = mo.State.Bright || _s.LightAmp ? 1 : PortalCuller.DoomLight(Math.Min(255, mo.Sector.LightLevel + (player?.ExtraLight ?? 0) * 16), dist);
             byte cb = (byte)Math.Clamp(b * 255, 0, 255);
             var basePos = new Vector3((float)x, (float)z, (float)-y);
             var left = basePos - right * p.LeftOffset;
@@ -697,14 +532,14 @@ internal sealed unsafe class SceneRenderer : IDisposable
 
     public void Dispose()
     {
-        FreeLevel();
+        _vbo.Dispose();
         _models.Dispose();
         _logoVao?.Dispose();
         foreach (var t in _patchTex.Values) Raylib.UnloadTexture(t);
         if (_rtW > 0) { Raylib.UnloadRenderTexture(_sceneRt); Raylib.UnloadRenderTexture(_weaponRt); }
-        Raylib.UnloadTexture(_atlasTex); Raylib.UnloadTexture(_tableTex);
-        if (_lightTex.Id != 0) Raylib.UnloadTexture(_lightTex);
+        if (_surfTex.Id != 0) Raylib.UnloadTexture(_surfTex);
         if (_skyTex.Id != 0) Raylib.UnloadTexture(_skyTex);
+        Raylib.UnloadTexture(_noiseTex);
         foreach (var sh in new[] { _world, _model, _sky, _bill, _post }) Raylib.UnloadShader(sh);
     }
 }

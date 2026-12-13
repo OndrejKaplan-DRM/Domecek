@@ -70,7 +70,7 @@ public sealed class PortalCuller
             var o = l.FrontSector == s ? l.BackSector : l.FrontSector;
             if (o == s) continue;
             bool closed = Math.Min(s.CeilingHeight, o.CeilingHeight) <= Math.Max(s.FloorHeight, o.FloorHeight);
-            double near = VoxelWorld.SegmentDistance(l, _cx, _cy);
+            double near = SegmentDistance(l, _cx, _cy);
             double a = -Math.PI, b = Math.PI;
             // Standing in the opening the angular test is meaningless: keep the window.
             if (near >= 32 && !Window(l, out a, out b)) continue;
@@ -82,6 +82,23 @@ public sealed class PortalCuller
                 if (!closed) Flood(o, nlo, nhi, depth + 1);
             }
         }
+    }
+
+    public static double SegmentDistance(Line l, double x, double y)
+    {
+        double dx = l.Dx, dy = l.Dy;
+        double len2 = dx * dx + dy * dy;
+        double t = len2 < 1e-9 ? 0 : Math.Clamp(((x - l.V1.X) * dx + (y - l.V1.Y) * dy) / len2, 0, 1);
+        double px = l.V1.X + dx * t - x, py = l.V1.Y + dy * t - y;
+        return Math.Sqrt(px * px + py * py);
+    }
+
+    /// <summary>Brightness 0..1 for a sector light level at a distance, like Doom's colormaps.</summary>
+    public static double DoomLight(double level, double dist)
+    {
+        double startmap = 60 - level * 60 / 255.0;
+        double idx = Math.Clamp(startmap - 1280 / Math.Max(1, dist), 0, 31);
+        return 1 - idx / 32.0;
     }
 
     /// <summary>Adds [lo, hi] to a sorted list of disjoint intervals.</summary>

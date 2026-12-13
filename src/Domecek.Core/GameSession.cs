@@ -35,7 +35,6 @@ public sealed class GameSession
     public readonly Palette Palette;
     public readonly TextureSet Textures;
     public readonly SpriteSet Sprites;
-    public readonly MaterialLibrary Materials;
     public readonly Canvas Canvas;
     public readonly StatusBar StatusBar;
     public readonly ModernHud Hud;
@@ -97,7 +96,6 @@ public sealed class GameSession
         Palette = new Palette(wad);
         Textures = new TextureSet(wad);
         Sprites = new SpriteSet(wad);
-        Materials = new MaterialLibrary(Textures, Palette);
         Canvas = new Canvas(scale, Sprites);
         StatusBar = new StatusBar(Canvas);
         Hud = new ModernHud(Canvas);

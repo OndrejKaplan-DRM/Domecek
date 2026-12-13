@@ -47,14 +47,6 @@ vec3 expandFace() {
 }
 ";
 
-    public const string WorldVs = FaceVertexCommon + @"
-flat out ivec4 vMat;     // material, cu, cv, sector
-void main() {
-    expandFace();
-    vMat = ivec4(int(vertexPosition.w + 0.5), int(vertexNormal.x + 0.5), int(vertexNormal.y + 0.5), int(vertexTexCoord.x + 0.5));
-}
-";
-
     public const string ModelVs = FaceVertexCommon + @"
 flat out vec3 vColor;
 void main() {
@@ -105,33 +97,158 @@ float cocAlpha(float dist) {
 }
 ";
 
-    public const string WorldFs = @"
+    public const string SurfaceVs = @"
+#version 330
+in vec3 aPos;
+in vec2 aUv;
+in vec3 aT;
+in vec3 aB;
+in vec3 aN;
+in vec4 aRect;
+in vec4 aParam;
+in vec4 aBounds;
+uniform mat4 mvp;
+out vec3 vWorld;
+out vec2 vUv;
+flat out vec3 vT;
+flat out vec3 vB;
+flat out vec3 vN;
+flat out vec4 vRect;
+flat out vec4 vParam;
+flat out vec4 vBounds;
+void main() {
+    vWorld = aPos; vUv = aUv; vT = aT; vB = aB; vN = aN; vRect = aRect; vParam = aParam; vBounds = aBounds;
+    gl_Position = mvp * vec4(aPos, 1.0);
+}
+";
+
+    /// <summary>
+    /// Walls, floors and ceilings as micro-voxels: every texel is 6 × 6 voxels (one voxel ≈ 0.5 cm).
+    /// The view ray is traced through the voxel columns of the surface (a 2D DDA in texture space,
+    /// carving at most 6 voxels deep), so relief has real depth, parallax, side faces and occlusion.
+    /// Colours are dithered between neighbouring texels per voxel; far away, where a voxel is smaller
+    /// than a pixel, the surface falls back to a filtered texture.
+    /// </summary>
+    public const string SurfaceFs = @"
 #version 330
 in vec3 vWorld;
-in float vAo;
-flat in int vN;
-flat in int vFlags;
-flat in ivec4 vMat;
-uniform sampler2D texture0;   // material atlas
-uniform sampler2D texture1;   // material table (atlas rectangles of the current animation frame)
-uniform sampler2D texture2;   // sector light levels
+in vec2 vUv;
+flat in vec3 vT;
+flat in vec3 vB;
+flat in vec3 vN;
+flat in vec4 vRect;
+flat in vec4 vParam;
+flat in vec4 vBounds;
+uniform sampler2D texture0;
+uniform sampler2D texture1;   // noise: r white, g smooth (~3 voxels), b smooth (~9 voxels), a white
+uniform vec2 atlasSize;
 " + LightCommon + @"
+const float S = 6.0;
+vec2 wrapTex(vec2 p) { return vRect.xy + mod(p, vRect.zw); }
+vec4 noiseAt(ivec2 c) { return texelFetch(texture1, c & ivec2(255), 0); }
+float grainOf(vec4 nz) { return 0.5 * nz.r + 0.3 * nz.g + 0.2 * nz.b - 0.5; }
+float heightAt(ivec2 c, float D) {
+    vec2 p = (vec2(c) + 0.5) / S;
+    if (p.x < vBounds.x || p.x > vBounds.y || p.y < vBounds.z || p.y > vBounds.w) return 0.0;
+    float h = textureLod(texture0, wrapTex(p) / atlasSize, 0.0).a * D;
+    h += grainOf(noiseAt(c)) * 0.3 * D;
+    return clamp(floor(D - h + 0.5), 0.0, D);
+}
+vec3 fetchT(vec2 t) { return texelFetch(texture0, ivec2(wrapTex(t + 0.5)), 0).rgb; }
+// Catmull-Rom between texels, clamped to the four nearest (no ringing), plus fine grain per voxel.
+vec3 albedoAt(ivec2 c, float D) {
+    vec2 p = (vec2(c) + 0.5) / S - 0.5;
+    vec2 i0 = floor(p);
+    vec2 f = p - i0;
+    vec2 f2 = f * f, f3 = f2 * f;
+    vec2 w0 = (-f3 + 2.0 * f2 - f) * 0.5, w1 = (3.0 * f3 - 5.0 * f2 + 2.0) * 0.5;
+    vec2 w2 = (-3.0 * f3 + 4.0 * f2 + f) * 0.5, w3 = (f3 - f2) * 0.5;
+    vec3 sum = vec3(0.0), lo = vec3(1.0), hi = vec3(0.0);
+    for (int j = 0; j < 4; j++) {
+        float wy = j == 0 ? w0.y : j == 1 ? w1.y : j == 2 ? w2.y : w3.y;
+        for (int i = 0; i < 4; i++) {
+            float wx = i == 0 ? w0.x : i == 1 ? w1.x : i == 2 ? w2.x : w3.x;
+            vec3 t = fetchT(i0 + vec2(i - 1, j - 1));
+            sum += t * wx * wy;
+            if ((i == 1 || i == 2) && (j == 1 || j == 2)) { lo = min(lo, t); hi = max(hi, t); }
+        }
+    }
+    vec3 col = clamp(sum, lo, hi);
+    float detail = 0.08 + 0.015 * D;
+    return col * (1.0 + 2.0 * detail * grainOf(noiseAt(c + ivec2(97, 41))));
+}
 void main() {
-    int mat = vMat.x;
-    vec4 rect = texelFetch(texture1, ivec2(mat % 256, mat / 256), 0);
-    ivec2 cell = ivec2(rect.x + mod(float(vMat.y), rect.z), rect.y + mod(float(vMat.z), rect.w));
-    vec4 albedo = texelFetch(texture0, cell, 0);
-    int sec = vMat.w;
-    float level = texelFetch(texture2, ivec2(sec % 256, sec / 256), 0).r * 255.0;
-    if (vN < 2) level += 16.0; else if (vN > 3) level -= 16.0;     // Doom's fake contrast
-    level += extraLight;
-    float dist = length(vWorld - camPos);
-    float b = doomLight(clamp(level, 0.0, 255.0), dist);
+    float D = vParam.x;
+    int flags = int(vParam.y + 0.5);
+    float level = vParam.z;
+    bool masked = (flags & 1) != 0, liquid = (flags & 2) != 0, emissive = (flags & 4) != 0;
+    vec3 V = normalize(vWorld - camPos);
+    vec2 uv = vUv;
+    if (liquid) uv += vec2(sin(time * 1.3 + uv.y * 0.09), cos(time * 1.1 + uv.x * 0.08)) * 1.5;
+    vec2 fw = fwidth(uv);
+    float footprint = max(max(fw.x, fw.y), 1e-5);
+    float vox = footprint * S;
+    vec3 n = vN;
+    vec3 pos = vWorld;
+    vec3 albedo;
+    float ao = 1.0;
+    if (masked) {
+        ivec2 c = ivec2(floor(uv * S));
+        float a = textureLod(texture0, wrapTex((vec2(c) + 0.5) / S) / atlasSize, 0.0).a;
+        if (a < 0.5) discard;
+        albedo = vox > 1.6 ? textureLod(texture0, wrapTex(uv) / atlasSize, max(log2(footprint), 0.0)).rgb : albedoAt(c, 2.0);
+    } else {
+        vec3 farC = vec3(0.0);
+        float farW = smoothstep(0.8, 1.6, vox);
+        if (D < 0.5) farW = vox > 1.0 ? 1.0 : 0.0;
+        if (farW > 0.0) farC = textureLod(texture0, wrapTex(uv) / atlasSize, max(log2(footprint), 0.0)).rgb;
+        if (farW < 1.0) {
+            vec3 nearC;
+            float hz = 0.0;
+            if (D < 0.5) {
+                nearC = albedoAt(ivec2(floor(uv * S)), D);
+            } else {
+                vec3 dt = vec3(dot(V, vT), dot(V, vB), -dot(V, vN));
+                dt.z = max(dt.z, 0.03);
+                vec2 P = uv * S;
+                ivec2 cell = ivec2(floor(P));
+                ivec2 st = ivec2(dt.x >= 0.0 ? 1 : -1, dt.y >= 0.0 ? 1 : -1);
+                vec2 tDelta = 1.0 / max(abs(dt.xy), vec2(1e-5));
+                vec2 fr = P - vec2(cell);
+                vec2 tMax = vec2(st.x > 0 ? 1.0 - fr.x : fr.x, st.y > 0 ? 1.0 - fr.y : fr.y) * tDelta;
+                float t = 0.0;
+                int axis = -1;
+                bool side = false;
+                for (int i = 0; i < 40; i++) {
+                    float h = heightAt(cell, D);
+                    float tExit = min(tMax.x, tMax.y);
+                    if (tExit * dt.z >= h || i == 39) {
+                        if (axis >= 0 && t * dt.z >= h) { side = true; hz = t * dt.z; }
+                        else { hz = h; t = h / dt.z; }
+                        break;
+                    }
+                    if (tMax.x < tMax.y) { t = tMax.x; tMax.x += tDelta.x; cell.x += st.x; axis = 0; }
+                    else { t = tMax.y; tMax.y += tDelta.y; cell.y += st.y; axis = 1; }
+                }
+                if (side) n = axis == 0 ? -float(st.x) * vT : -float(st.y) * vB;
+                pos = vWorld + V * (t / S);
+                nearC = albedoAt(cell, D);
+                ao = (1.0 - 0.07 * hz) * (side ? 0.9 : 1.0);
+            }
+            albedo = mix(nearC, farC, farW);
+            ao = mix(ao, 1.0 - 0.035 * D, farW);
+        } else {
+            albedo = farC;
+            ao = 1.0 - 0.035 * D;
+        }
+    }
+    float dist = length(pos - camPos);
+    float b = doomLight(clamp(level + extraLight, 0.0, 255.0), dist);
     if (lightAmp > 0.5) b = 1.0;
-    if (albedo.a < 0.9) b = max(b, 1.0);                            // light fixtures glow
-    bool liquid = (vFlags & 1) != 0;
-    if (liquid) b = max(b * (0.9 + 0.1 * sin(time * 2.7 + (vWorld.x - vWorld.z) * 0.05)), 0.3);
-    vec3 c = albedo.rgb * (b * vAo + dynamicLight(vWorld, NN[vN]));
+    float key = 0.84 + 0.22 * dot(n, vec3(0.33, 0.85, 0.41));
+    if (emissive && dot(albedo, vec3(0.299, 0.587, 0.114)) > 0.6) { b = 1.0; key = 1.0; ao = 1.0; }
+    if (liquid) b = max(b * (0.9 + 0.1 * sin(time * 2.7 + (pos.x - pos.z) * 0.05)), 0.3);
+    vec3 c = albedo * (b * key * ao + dynamicLight(pos, n));
     finalColor = vec4(c, cocAlpha(dist));
 }
 ";
@@ -167,29 +284,27 @@ void main() {
 }
 ";
 
-    public const string SkyVs = FaceVertexCommon + @"
-void main() { expandFace(); }
-";
-
+    /// <summary>The sky behind everything: a full-screen pass reconstructing the view ray per pixel.</summary>
     public const string SkyFs = @"
 #version 330
-in vec3 vWorld;
-in float vAo;
-flat in int vN;
-flat in int vFlags;
+in vec2 fragTexCoord;
+in vec4 fragColor;
 uniform sampler2D texture0;
+uniform mat4 invVP;
+uniform vec2 viewSize;
 uniform vec3 camPos;
 uniform vec2 skySize;
 out vec4 finalColor;
 void main() {
-    vec3 d = normalize(vWorld - camPos);
-    float ang = atan(-d.z, d.x);                       // map angle (render Z = −map y)
+    vec2 ndc = gl_FragCoord.xy / viewSize * 2.0 - 1.0;
+    vec4 w = invVP * vec4(ndc, 1.0, 1.0);
+    vec3 d = normalize(w.xyz / w.w - camPos);
+    float ang = atan(-d.z, d.x);
     float u = -degrees(ang) * (256.0 / 90.0) / skySize.x;
     float el = degrees(asin(clamp(d.y, -1.0, 1.0)));
     float row = skySize.y * 0.82 - el * (skySize.y / 56.0);
     float v = clamp(row, 0.5, skySize.y - 0.5) / skySize.y;
-    vec3 c = texture(texture0, vec2(u, v)).rgb;
-    finalColor = vec4(c, 1.0);                          // the sky is far: fully in the far blur
+    finalColor = vec4(texture(texture0, vec2(u, v)).rgb, 1.0);
 }
 ";
 

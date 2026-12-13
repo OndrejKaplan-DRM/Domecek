@@ -148,6 +148,15 @@ public sealed class DesktopApp : IDisposable
         ("monster", 0, 0, false, false), ("rocket", 0, 0, false, false), ("door", 0, 0, false, false),
     };
 
+    // DOMECEK_SHOTS=lab: close-ups for judging surfaces and models.
+    private static readonly (string name, double turn, double pitch, bool crouch, bool menu)[] LabShots =
+    {
+        ("wall_close", 0, 0, false, false), ("wall_grazing", 0.95, 0, false, false), ("wall_far", 0, 0, false, false),
+        ("floor_close", 0, -1.1, false, false), ("monster_close", 0, 0, false, false),
+    };
+    private (string name, double turn, double pitch, bool crouch, bool menu)[] ShotList =>
+        Environment.GetEnvironmentVariable("DOMECEK_SHOTS") == "lab" ? LabShots : Shots;
+
     /// <summary>Returns true when the series is done. Each shot waits for models to finish building.</summary>
     private int _titleFrames;
 
@@ -173,8 +182,9 @@ public sealed class DesktopApp : IDisposable
         }
         if (_s.State != SessionState.Playing || _s.Player.Mo == null) return false;
         _shotFrame++;
-        if (_shotIndex >= Shots.Length) return true;
-        var (name, turn, pitch, crouch, menu) = Shots[_shotIndex];
+        var list = ShotList;
+        if (_shotIndex >= list.Length) return true;
+        var (name, turn, pitch, crouch, menu) = list[_shotIndex];
         if (_shotFrame == 1)
         {
             if (_shotIndex == 0) _shotYaw = _s.Player.Mo.Angle;
@@ -195,6 +205,11 @@ public sealed class DesktopApp : IDisposable
                 FaceNearest(m => m.Is(MF.CountKill), 420);
             }
             if (name == "door") FaceDoor();
+            if (name == "wall_close") FaceWall(22, 0);
+            if (name == "wall_grazing") FaceWall(40, 0.95);
+            if (name == "wall_far") FaceWall(160, 0);
+            if (name == "floor_close") { FaceWall(90, 0); _s.Player.Pitch = pitch; }
+            if (name == "monster_close") { foreach (char ch in "iddqd") _s.TypeChar(ch); FaceNearest(m => m.Is(MF.CountKill) && m.Health > 0, 90); }
         }
         if (name == "rocket" && _shotFrame > 40 && _shotFrame < 52) _fire = true; else _fire = false;
         if (name == "door") _use = _shotFrame > 10 && _shotFrame < 14;
@@ -235,6 +250,42 @@ public sealed class DesktopApp : IDisposable
             _s.Player.ViewZ = _s.Player.PViewZ = me.Z + _s.Player.ViewHeight;
             _s.Player.Pitch = Math.Atan2(best.Z + best.Height * 0.5 - _s.Player.ViewZ, dist) * 0.8;
             return;
+        }
+    }
+
+    /// <summary>Stands in front of the nearest long one-sided wall with a deep relief texture.</summary>
+    private void FaceWall(double dist, double turn)
+    {
+        var w = _s.World; var me = _s.Player.Mo;
+        Map.Line best = null; double bd = double.MaxValue;
+        foreach (var l in w.Level.Lines)
+        {
+            if (l.Back != null || l.Front == null) continue;
+            double len = Math.Sqrt(l.Dx * l.Dx + l.Dy * l.Dy);
+            if (len < 96) continue;
+            var sec = l.FrontSector;
+            if (sec.CeilingHeight - sec.FloorHeight < 96) continue;
+            string tex = _s.Textures.WallName(l.Front.MidTexture);
+            if (Voxel.SurfaceAtlas.ReliefDepth(tex, false) < 6) continue;
+            double mx = (l.V1.X + l.V2.X) / 2, my = (l.V1.Y + l.V2.Y) / 2;
+            double nx = l.Dy / len, ny = -l.Dx / len;
+            double x = mx + nx * dist, y = my + ny * dist;
+            if (!InsideSector(sec, x, y)) continue;
+            double d = World.Dist(x - me.X, y - me.Y);
+            if (d < bd && w.TeleportMove(me, x, y)) { bd = d; best = l; }
+        }
+        if (best == null) return;
+        {
+            double len = Math.Sqrt(best.Dx * best.Dx + best.Dy * best.Dy);
+            double nx = best.Dy / len, ny = -best.Dx / len;
+            double x = (best.V1.X + best.V2.X) / 2 + nx * dist, y = (best.V1.Y + best.V2.Y) / 2 + ny * dist;
+            w.TeleportMove(me, x, y);
+            me.Z = me.FloorZ;
+            me.Angle = Math.Atan2(-ny, -nx) + turn;
+            me.PX = me.X; me.PY = me.Y; me.PZ = me.Z; me.PAngle = me.Angle;
+            _s.Player.ViewZ = _s.Player.PViewZ = me.Z + _s.Player.ViewHeight;
+            _s.Player.Pitch = 0;
+            Console.WriteLine($"wall: line {best.Index} texture {_s.Textures.WallName(best.Front.MidTexture)}");
         }
     }
 

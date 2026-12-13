@@ -8,40 +8,27 @@ using Domecek.Wad;
 // Domeček headless runner: renders frames to PNG and runs gameplay scenario tests
 // without a window, so the engine can be verified on any machine (CI included).
 //
-//   Domecek.Headless render <wad> <map> <outdir>
-//   Domecek.Headless test   <wad> [outdir]
-//   Domecek.Headless voxels <wad> <map> [outdir]     (voxel statistics, mesh timing, slices)
+//   Domecek.Headless test     <wad> [outdir]
+//   Domecek.Headless geometry <wad> <map> [outdir]   (subsector polygons, surface atlas, wall building)
+//   Domecek.Headless models   <wad> [outdir]
+//   Domecek.Headless test3d   <wad> <map>
+//   Domecek.Headless music    <wad> [outdir]
 
-if (args.Length < 2) { Console.WriteLine("usage: render <wad> <map> <outdir> | test <wad> [outdir] | voxels <wad> <map> [outdir]"); return 2; }
+if (args.Length < 2) { Console.WriteLine("usage: test <wad> [outdir] | geometry <wad> <map> [outdir] | models <wad> [outdir] | test3d <wad> <map> | music <wad> [outdir]"); return 2; }
 var wad = WadFile.Open(args[1]);
 
 switch (args[0])
 {
-    case "render":
-    {
-        string map = args[2], outDir = args[3];
-        Directory.CreateDirectory(outDir);
-        var s = new GameSession(wad, 2);
-        s.NewGame(map, Skill.Medium);
-        for (int i = 0; i < 4; i++)
-        {
-            s.Tick(new TicCmd { AngleTurn = i == 0 ? 0 : Math.PI / 2 });
-            Preview.Write(s, Path.Combine(outDir, $"{map}_view{i}.png"), 960, 540);
-        }
-        return 0;
-    }
     case "test":
         return Tests.Run(wad, args.Length > 2 ? args[2] : null);
-    case "voxels":
-        return VoxelTests.Report(wad, args[2], args.Length > 3 ? args[3] : null);
     case "music":
         MusicTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args.Length > 2 ? args[2] : null);
         return 0;
     case "test3d":
         Tests3D.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args[2]);
         return 0;
-    case "voxtest":
-        VoxelTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args.Length > 3 ? args[3] : null, args[2]);
+    case "geometry":
+        GeometryTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args.Length > 3 ? args[3] : null, args[2]);
         return 0;
     case "models":
         ModelTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args.Length > 2 ? args[2] : ".");
@@ -77,7 +64,7 @@ static class Tests
         AllSpritesPresent(wad);
         SaveRoundTrip(wad);
         MusicTests.Run(wad, Check, _out);
-        VoxelTests.Run(wad, Check, _out, First);
+        GeometryTests.Run(wad, Check, _out, First);
         ModelTests.Run(wad, Check, _out);
         Tests3D.Run(wad, Check, First);
         if (Doom2) Doom2Tests.Run(wad, Check, (n, w) => Arena(w, n), Save);
@@ -94,8 +81,7 @@ static class Tests
 
     internal static void Save(GameSession s, string name)
     {
-        if (_out == null) return;
-        Preview.Write(s, Path.Combine(_out, name + ".png"));
+        // Pictures of the 3D view come from the desktop build (-autoshots); headless runs check numbers only.
     }
 
     static GameSession Start(WadFile wad, string map = null, Skill skill = Skill.Medium)
