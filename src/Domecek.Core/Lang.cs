@@ -45,7 +45,8 @@ public static class Lang
         ["Move"] = "Pohyb", ["Turn / look"] = "Otáčení / rozhlížení", ["Fire"] = "Střelba", ["Use, open"] = "Použít, otevřít", ["Jump"] = "Skok", ["Crouch"] = "Přikrčení",
         ["Run"] = "Běh", ["Weapons"] = "Zbraně", ["Map"] = "Mapa", ["Centre the view"] = "Vycentrovat pohled", ["Quick save / load"] = "Rychle uložit / nahrát",
         ["Menu, pause"] = "Nabídka, pauza", ["Mouse"] = "Myš", ["Wheel"] = "Kolečko", ["Space"] = "Mezerník",
-        ["Left button"] = "Levé tlačítko", ["Right button"] = "Pravé tlačítko",
+        ["Left button"] = "Levé tlačítko", ["Right button"] = "Pravé tlačítko", ["Middle button"] = "kolečko (stisk)",
+        ["Right Ctrl"] = "pravý Ctrl", ["Left Ctrl"] = "levý Ctrl", ["Look up / down"] = "Pohled nahoru / dolů",
         // Footer
         ["select"] = "výběr", ["change"] = "změnit", ["confirm"] = "potvrdit", ["back"] = "zpět",
         ["Press Enter"] = "Stiskni Enter", ["Press use to restart"] = "Stiskni Použít (E) a začni znovu",
@@ -54,7 +55,7 @@ public static class Lang
         ["Next"] = "Další", ["Press fire or Enter"] = "Pokračuj střelbou nebo klávesou Enter",
         ["The episode is over. Well done."] = "Epizoda skončila. Výborně.",
         ["Loading"] = "Načítám", ["Building models"] = "Stavím modely",
-        ["Jump: Space   ·   Crouch: C or Ctrl"] = "Skok: mezerník   ·   Přikrčení: C nebo Ctrl",
+        ["Jump: Space   ·   Crouch: C or left Ctrl"] = "Skok: mezerník   ·   Přikrčení: C nebo levý Ctrl",
         ["Health"] = "Zdraví", ["Armour"] = "Brnění", ["Ammo"] = "Střelivo",
         ["Game saved."] = "Hra uložena.", ["Game loaded."] = "Hra nahrána.",
     };

@@ -257,7 +257,7 @@ internal sealed class Ui : IDisposable
             Hits.Add((new Rectangle(cx - tw / 2 - H(0.04f), y - rowH * 0.1f, tw + H(0.08f), rowH * 0.95f), new Rectangle(), new Rectangle(), new Rectangle(), i));
             y += rowH;
         }
-        Text(Face.Text, H(0.024f), Lang.T("Jump: Space   ·   Crouch: C or Ctrl"), _w / 2f, H(0.875f), A(Dim, 0.9f), 1, false);
+        Text(Face.Text, H(0.024f), Lang.T("Jump: Space   ·   Crouch: C or left Ctrl"), _w / 2f, H(0.875f), A(Dim, 0.9f), 1, false);
         Footer(_w / 2f - Measure(Face.Text, H(0.024f), $"↑ ↓  {Lang.T("select")}     ← →  {Lang.T("change")}     Enter  {Lang.T("confirm")}     Esc  {Lang.T("back")}").X / 2, H(0.93f));
         Text(Face.Text, H(0.021f), "Domeček 2.0", _w - H(0.03f), _h - H(0.045f), A(Dim, 0.7f), 2, false);
     }

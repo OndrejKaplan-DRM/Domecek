@@ -28,6 +28,9 @@ switch (args[0])
     case "test3d":
         Tests3D.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args[2]);
         return 0;
+    case "ui":
+        UiTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"));
+        return 0;
     case "geometry":
         GeometryTests.Run(wad, (ok, n, d) => Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {n}  — {d}"), args.Length > 3 ? args[3] : null, args[2]);
         return 0;
@@ -66,6 +69,7 @@ static class Tests
         SaveRoundTrip(wad);
         MusicTests.Run(wad, Check, _out);
         GeometryTests.Run(wad, Check, _out, First);
+        UiTests.Run(wad, Check);
         ModelTests.Run(wad, Check, _out);
         Tests3D.Run(wad, Check, First);
         if (Doom2) Doom2Tests.Run(wad, Check, (n, w) => Arena(w, n), Save);

@@ -185,14 +185,15 @@ public sealed class Menu
         void K(string what, string keys) => p.Items.Add(new Item { Key = what, Detail = keys, Kind = MenuItemKind.Info });
         K("Move", "W A S D / ↑ ↓ ← →");
         K("Turn / look", Lang.T("Mouse"));
-        K("Fire", $"{Lang.T("Left button")} / Ctrl");
+        K("Fire", $"{Lang.T("Left button")} / {Lang.T("Right Ctrl")}");
         K("Use, open", $"E / F / {Lang.T("Right button")}");
         K("Jump", Lang.T("Space"));
-        K("Crouch", "C / Ctrl");
+        K("Crouch", $"C / {Lang.T("Left Ctrl")}");
         K("Run", "Shift");
         K("Weapons", $"1 – 7 / {Lang.T("Wheel")}");
         K("Map", "Tab");
-        K("Centre the view", "End");
+        K("Look up / down", "PgUp / PgDn");
+        K("Centre the view", $"End / {Lang.T("Middle button")}");
         K("Quick save / load", "F6 / F9");
         K("Menu, pause", "Esc");
         p.Items.Add(Act("Back", () => _page = parent));

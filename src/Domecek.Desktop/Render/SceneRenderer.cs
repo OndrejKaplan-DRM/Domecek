@@ -424,6 +424,9 @@ internal sealed unsafe class SceneRenderer : IDisposable
                     if (anim.Cat == AnimCat.Death && (gc.Model.Def.Rig == RigKind.Orb || info.Name == "PainElemental")) billboards.Add((mo, x, y, z));
                     continue;
                 }
+                // Still being built: the original picture stands in for a moment.
+                billboards.Add((mo, x, y, z));
+                continue;
             }
             // Corpses placed by the map (dead soldiers, imps …) are the creatures themselves, lying down.
             if (CorpseOf(mo) is var (cname, ccat) && cname != null)

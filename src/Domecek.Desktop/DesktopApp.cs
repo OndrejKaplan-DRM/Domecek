@@ -179,9 +179,49 @@ public sealed class DesktopApp : IDisposable
     // DOMECEK_SHOTS=lab: close-ups for judging surfaces and models.
     private static readonly (string name, double turn, double pitch, bool crouch, bool menu)[] LabShots =
     {
+        ("gallery1", 0, 0, false, false), ("gallery2", 0, 0, false, false), ("gallery3", 0, 0, false, false), ("gallery4", 0, 0, false, false),
         ("wall_close", 0, 0, false, false), ("wall_grazing", 0.95, 0, false, false), ("wall_far", 0, 0, false, false),
         ("floor_close", 0, -1.1, false, false), ("monster_close", 0, 0, false, false),
     };
+
+    private static readonly string[][] Galleries =
+    {
+        new[] { "Zombieman", "ShotgunGuy", "Chaingunner", "WolfensteinSS", "Imp" },
+        new[] { "Demon", "Cacodemon", "LostSoul", "PainElemental", "Revenant" },
+        new[] { "Baron", "HellKnight", "Archvile", "Mancubus", "Arachnotron" },
+        new[] { "Cyberdemon", "SpiderMastermind" },
+    };
+    private readonly List<Mobj> _gallery = new();
+
+    /// <summary>Lines up monsters in the largest room, frozen in their idle pose, facing the camera.</summary>
+    private void Gallery(int g)
+    {
+        var w = _s.World; var me = _s.Player.Mo;
+        foreach (var m in _gallery) w.Remove(m);
+        _gallery.Clear();
+        var names = Galleries[g];
+        var sec = w.Level.Sectors.Where(x => x.CeilingHeight - x.FloorHeight >= (g == 3 ? 140 : 100) && x.Lines.Count > 0
+                && !Voxel.SurfaceAtlas.IsLiquid(_s.Textures.FlatNames[x.FloorPic]))
+            .OrderByDescending(x => (x.MaxX - x.MinX) * (x.MaxY - x.MinY)).First();
+        double cx = (sec.MinX + sec.MaxX) / 2, cy = (sec.MinY + sec.MaxY) / 2;
+        double spacing = g == 3 ? 250 : 64, dist = g == 3 ? 420 : 190;
+        for (int i = 0; i < names.Length; i++)
+        {
+            var info = ThingDefs.ByEdNum.Values.FirstOrDefault(x => x.Name == names[i]);
+            if (info == null) continue;
+            double y = cy + (i - (names.Length - 1) / 2.0) * spacing;
+            var mo = w.Spawn(info, cx + 40, y, sec.FloorHeight);
+            mo.Angle = mo.PAngle = Math.PI;
+            mo.State = info.Spawn; mo.Tics = -1;
+            if (info.Flags.HasFlag(MF.Float)) mo.Z = sec.FloorHeight + 12;
+            _gallery.Add(mo);
+        }
+        w.TeleportMove(me, cx + 40 - dist, cy);
+        me.Z = me.FloorZ; me.Angle = 0;
+        me.PX = me.X; me.PY = me.Y; me.PZ = me.Z; me.PAngle = me.Angle;
+        _s.Player.ViewZ = _s.Player.PViewZ = me.Z + _s.Player.ViewHeight;
+        _s.Player.Pitch = g == 3 ? 0.1 : -0.05;
+    }
     private (string name, double turn, double pitch, bool crouch, bool menu)[] ShotList =>
         Environment.GetEnvironmentVariable("DOMECEK_SHOTS") == "lab" ? LabShots : Shots;
 
@@ -254,12 +294,14 @@ public sealed class DesktopApp : IDisposable
             if (name == "wall_grazing") FaceWall(40, 0.95);
             if (name == "wall_far") FaceWall(160, 0);
             if (name == "floor_close") { FaceWall(90, 0); _s.Player.Pitch = pitch; }
+            if (name.StartsWith("gallery")) { _s.Player.God = true; Gallery(name[^1] - '1'); }
             if (name == "monster_close") { foreach (char ch in "iddqd") _s.TypeChar(ch); FaceNearest(m => m.Is(MF.CountKill) && m.Health > 0, 90); }
         }
         if (name == "rocket" && _shotFrame > 40 && _shotFrame < 52) _fire = true; else _fire = false;
         if (name == "door") _use = _shotFrame > 10 && _shotFrame < 14;
         _jump = name == "jump" && _shotFrame > 6 && _shotFrame < 9;
         if (_shotFrame < (name == "rocket" ? 58 : name == "door" ? 90 : name == "monster" ? 30 : name == "jump" ? 17 : 70)) return false;
+        if (name.StartsWith("gallery") && _scene.PendingModels > 0 && _shotFrame < 2000) return false;
         Snap(name);
         if (name == "jump") Console.WriteLine($"jump: view height {_s.Player.ViewZ - _s.Player.Mo.FloorZ:0.0} above the floor (standing 41)");
         if (menu) while (_s.MenuActive) _s.HandleKey(MenuKey.Back);
