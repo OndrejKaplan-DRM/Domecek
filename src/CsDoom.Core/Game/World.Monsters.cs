@@ -370,12 +370,20 @@ public sealed partial class World
             ("E3M8", "SpiderMastermind") => true,
             ("E4M6", "Cyberdemon") => true,
             ("E4M8", "SpiderMastermind") => true,
+            ("MAP07", "Mancubus") => true,
+            ("MAP07", "Arachnotron") => true,
             _ => false,
         };
         if (!relevant || Player.Health <= 0) return;
         foreach (var other in Mobjs)
             if (other != mo && !other.Removed && other.Info == mo.Info && other.Health > 0) return;
 
+        if (map == "MAP07")
+        {
+            if (type == "Mancubus") foreach (var s in TaggedSectors(666)) StartFloor(s, FloorKind.LowerFloorToLowest);
+            else foreach (var s in TaggedSectors(667)) StartFloor(s, FloorKind.RaiseToTexture);
+            return;
+        }
         switch (map)
         {
             case "E1M8":

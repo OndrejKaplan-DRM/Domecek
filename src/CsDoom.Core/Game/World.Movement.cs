@@ -95,7 +95,7 @@ public sealed partial class World
         {
             if (mo.Z > th.Z + th.Height) return true;
             if (mo.Z + mo.Height < th.Z) return true;
-            if (mo.Target != null && (mo.Target.Info == th.Info || (IsBaronKind(mo.Target) && IsBaronKind(th))))
+            if (mo.Target != null && (mo.Target.Info == th.Info || (mo.Target.Info.Species != null && mo.Target.Info.Species == th.Info.Species)))
             {
                 if (th == mo.Target) return true;
                 if (th.Player == null) return false;   // same species: explode, no damage
@@ -117,8 +117,6 @@ public sealed partial class World
         }
         return !th.Is(MF.Solid);
     }
-
-    private static bool IsBaronKind(Mobj m) => m.Info.Name == "Baron";
 
     /// <summary>Attempt to move to (x,y). Crossing special lines triggers them.</summary>
     public bool TryMove(Mobj mo, double x, double y)
@@ -302,7 +300,7 @@ public sealed partial class World
             if (th == mo || th.Removed || !th.Is(MF.Shootable)) continue;
             double bd = th.Radius + mo.Radius;
             if (Math.Abs(th.X - x) >= bd || Math.Abs(th.Y - y) >= bd) continue;
-            if (mo.Player == null) return false;   // monsters can't telefrag
+            if (mo.Player == null && Level.Name != "MAP30") return false;   // monsters only telefrag on the boss map
             DamageMobj(th, mo, mo, 10000);
         }
         var ss = Level.PointInSubsector(x, y);

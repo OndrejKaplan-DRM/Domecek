@@ -6,7 +6,7 @@ namespace CsDoom;
 /// <summary>Main / episode / skill / pause / options menus, drawn with the WAD's menu graphics when present.</summary>
 internal sealed class Menu
 {
-    private sealed class Item
+    internal sealed class Item
     {
         public string Text, Pic;
         public Action Act;
@@ -14,9 +14,10 @@ internal sealed class Menu
         public Action<int> Change;
     }
 
-    private sealed class Page
+    internal sealed class Page
     {
         public string TitlePic, Title;
+        public bool TitleIsPic => TitlePic != null;
         public int X = 97, Y = 64;
         public readonly List<Item> Items = new();
         public int Cursor;
@@ -39,6 +40,7 @@ internal sealed class Menu
         var p = new Page { TitlePic = "M_DOOM", X = 97, Y = 72 };
         p.Items.Add(new Item { Text = "New Game", Pic = "M_NGAME", Act = OpenEpisodes });
         p.Items.Add(new Item { Text = "Options", Pic = "M_OPTION", Act = () => OpenOptions(p) });
+        p.Items.Add(new Item { Text = "Load Game", Pic = "M_LOADG", Act = () => OpenSlots(false, p) });
         p.Items.Add(new Item { Text = "Quit Game", Pic = "M_QUITG", Act = () => _s.QuitRequested = true });
         _page = p;
     }
@@ -47,10 +49,35 @@ internal sealed class Menu
     {
         var p = new Page { Title = "PAUSED", X = 90, Y = 60, UsePics = false };
         p.Items.Add(new Item { Text = "Resume", Act = Close });
+        if (_s.State == SessionState.Playing) p.Items.Add(new Item { Text = "Save game", Act = () => OpenSlots(true, p) });
+        p.Items.Add(new Item { Text = "Load game", Act = () => OpenSlots(false, p) });
         p.Items.Add(new Item { Text = "Restart level", Act = () => { Close(); _s.RestartLevel(); } });
         p.Items.Add(new Item { Text = "Options", Act = () => OpenOptions(p) });
         p.Items.Add(new Item { Text = "Quit to title", Act = _s.ToTitle });
         p.Items.Add(new Item { Text = "Quit game", Act = () => _s.QuitRequested = true });
+        _page = p;
+    }
+
+    /// <summary>Six save slots; save writes immediately, load restores the game.</summary>
+    public void OpenSlots(bool save, Page parent)
+    {
+        var p = new Page { Title = save ? "SAVE GAME" : "LOAD GAME", TitlePic = save ? "M_SAVEG" : "M_LOADG", X = 40, Y = 54, UsePics = false, Parent = parent };
+        for (int i = 0; i < GameSession.SaveSlots; i++)
+        {
+            int slot = i;
+            var info = _s.PeekSave(slot);
+            string label = info == null ? $"{slot + 1}. - empty -"
+                : $"{slot + 1}. {info.Map}  {info.LevelTime / 35 / 60}:{info.LevelTime / 35 % 60:D2}  {info.Saved:d.M. HH:mm}";
+            p.Items.Add(new Item
+            {
+                Text = label,
+                Act = () =>
+                {
+                    if (save) { if (_s.SaveGame(slot)) Close(); }
+                    else if (info != null && _s.LoadGame(slot)) Close();
+                },
+            });
+        }
         _page = p;
     }
 
@@ -62,6 +89,12 @@ internal sealed class Menu
             Text = "Sound volume",
             Value = () => $"{(int)Math.Round(_s.Sound.MasterVolume * 10)}",
             Change = d => _s.Sound.MasterVolume = Math.Clamp(_s.Sound.MasterVolume + d * 0.1f, 0f, 1f),
+        });
+        p.Items.Add(new Item
+        {
+            Text = "Music volume",
+            Value = () => $"{(int)Math.Round(_s.Sound.MusicVolume * 10)}",
+            Change = d => _s.Sound.MusicVolume = Math.Clamp(_s.Sound.MusicVolume + d * 0.1f, 0f, 1f),
         });
         p.Items.Add(new Item
         {
@@ -152,7 +185,9 @@ internal sealed class Menu
         if (p.TitlePic != null && c.Pic(p.TitlePic) != null)
         {
             var tp = c.Pic(p.TitlePic);
-            c.DrawPatch(tp, p.TitlePic == "M_DOOM" ? 94 : 54, p.TitlePic == "M_DOOM" ? 2 : 38);
+            int tx = p.TitlePic switch { "M_DOOM" => 94, "M_SAVEG" or "M_LOADG" => 72, _ => 54 };
+            int ty = p.TitlePic switch { "M_DOOM" => 2, "M_SAVEG" or "M_LOADG" => 28, _ => 38 };
+            c.DrawPatch(tp, tx, ty);
         }
         else if (p.Title != null) c.DrawTextCentered(p.Title, p.Y - 24);
 

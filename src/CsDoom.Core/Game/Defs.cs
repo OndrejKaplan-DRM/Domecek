@@ -76,7 +76,7 @@ public sealed class Seq
 public enum ItemKind
 {
     None, Clip, ClipBox, Shells, ShellBox, Rocket, RocketBox, Cell, CellPack, Backpack,
-    Shotgun, Chaingun, Launcher, Plasma, Chainsaw, Bfg,
+    Shotgun, Chaingun, Launcher, Plasma, Chainsaw, Bfg, SuperShotgun, Megasphere,
     Stimpack, Medikit, HealthBonus, ArmorBonus, GreenArmor, BlueArmor, Soulsphere,
     Invulnerability, Berserk, Invisibility, RadSuit, AllMap, Visor,
     BlueCard, YellowCard, RedCard, BlueSkull, YellowSkull, RedSkull,
@@ -94,7 +94,9 @@ public sealed class MobjInfo
     public int PainChance;
     public int ReactionTime = 8;
     public MF Flags;
-    public State Spawn, See, Pain, Melee, Missile, Death, XDeath;
+    public State Spawn, See, Pain, Melee, Missile, Death, XDeath, Raise, Heal;
+    /// <summary>Things of the same species don't hurt each other with missiles (barons and knights share one).</summary>
+    public string Species;
     public string SeeSound, AttackSound, PainSound, DeathSound, ActiveSound;
     public MobjInfo DropItem;
     public ItemKind Item;

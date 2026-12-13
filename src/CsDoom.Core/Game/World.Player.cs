@@ -27,9 +27,9 @@ public sealed partial class World
         if (mo.Sector.Special != 0) PlayerInSpecialSector(p);
 
         // Weapon change
-        if (p.Cmd.WeaponSlot > 0)
+        if (p.Cmd.WeaponSlot > 0 || p.Cmd.SelectWeapon.HasValue)
         {
-            var nw = SlotToWeapon(p, p.Cmd.WeaponSlot);
+            var nw = p.Cmd.SelectWeapon ?? SlotToWeapon(p, p.Cmd.WeaponSlot);
             if (nw != WeaponType.None && p.Weapons[(int)nw] && nw != p.ReadyWeapon) p.PendingWeapon = nw;
         }
 
@@ -64,7 +64,9 @@ public sealed partial class World
                     return p.ReadyWeapon == WeaponType.Chainsaw ? WeaponType.Fist : WeaponType.Chainsaw;
                 return WeaponType.Fist;
             case 2: return WeaponType.Pistol;
-            case 3: return WeaponType.Shotgun;
+            case 3:
+                if (p.Weapons[(int)WeaponType.SuperShotgun] && p.ReadyWeapon != WeaponType.SuperShotgun) return WeaponType.SuperShotgun;
+                return WeaponType.Shotgun;
             case 4: return WeaponType.Chaingun;
             case 5: return WeaponType.Missile;
             case 6: return WeaponType.Plasma;
@@ -189,6 +191,7 @@ public sealed partial class World
         // Out of ammo: pick the best weapon that can fire.
         int clip = p.Ammo[(int)AmmoType.Clip], shell = p.Ammo[(int)AmmoType.Shell], cell = p.Ammo[(int)AmmoType.Cell], rock = p.Ammo[(int)AmmoType.Missile];
         if (p.Weapons[(int)WeaponType.Plasma] && cell > 0) p.PendingWeapon = WeaponType.Plasma;
+        else if (p.Weapons[(int)WeaponType.SuperShotgun] && shell > 2) p.PendingWeapon = WeaponType.SuperShotgun;
         else if (p.Weapons[(int)WeaponType.Chaingun] && clip > 0) p.PendingWeapon = WeaponType.Chaingun;
         else if (p.Weapons[(int)WeaponType.Shotgun] && shell > 0) p.PendingWeapon = WeaponType.Shotgun;
         else if (clip > 0) p.PendingWeapon = WeaponType.Pistol;
@@ -322,6 +325,24 @@ public sealed partial class World
         BulletSlope(p.Mo);
         for (int i = 0; i < 7; i++) GunShot(p.Mo, false);
     }
+
+    public void A_FireShotgun2(Player p)
+    {
+        Sound(p.Mo, "dshtgn");
+        SetState(p.Mo, p.Mo.Info.Missile.Next);
+        UseAmmo(p, 2);
+        SetPsprite(p, p.FlashSprite, WeaponDefs.Info[(int)p.ReadyWeapon].Flash);
+        BulletSlope(p.Mo);
+        for (int i = 0; i < 20; i++)
+        {
+            int damage = 5 * (P_Random() % 3 + 1);
+            double an = p.Mo.Angle + (P_Random() - P_Random()) * (Math.PI * 2 / 8192.0);
+            double slope = _bulletSlope + (P_Random() - P_Random()) / 2048.0;
+            LineAttack(p.Mo, an, MissileRange, slope, damage);
+        }
+    }
+
+    public void A_CheckReload(Player p) => CheckAmmo(p);
 
     public void A_FireCGun(Player p, PSprite psp)
     {
@@ -516,6 +537,10 @@ public sealed partial class World
             case ItemKind.Launcher: if (!GiveWeapon(p, WeaponType.Missile, false)) return; msg = "You got the rocket launcher!"; sound = "wpnup"; break;
             case ItemKind.Plasma: if (!GiveWeapon(p, WeaponType.Plasma, false)) return; msg = "You got the plasma gun!"; sound = "wpnup"; break;
             case ItemKind.Shotgun: if (!GiveWeapon(p, WeaponType.Shotgun, dropped)) return; msg = "You got the shotgun!"; sound = "wpnup"; break;
+            case ItemKind.SuperShotgun: if (!GiveWeapon(p, WeaponType.SuperShotgun, dropped)) return; msg = "You got the super shotgun!"; sound = "wpnup"; break;
+            case ItemKind.Megasphere:
+                p.Health = 200; toucher.Health = 200; p.Armor = 200; p.ArmorType = 2;
+                msg = "MegaSphere!"; sound = "getpow"; break;
             default: return;
         }
         if (special.Is(MF.CountItem)) p.ItemCount++;

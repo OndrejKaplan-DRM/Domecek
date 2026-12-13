@@ -53,9 +53,16 @@ static class Tests
     static int _fail, _pass;
     static string _out;
 
+    static string First, Second;
+    static bool Doom2;
+
     public static int Run(WadFile wad, string outDir)
     {
         _out = outDir;
+        Doom2 = !wad.Has("E1M1");
+        First = Doom2 ? "MAP01" : "E1M1";
+        Second = Doom2 ? "MAP02" : "E1M2";
+        Console.WriteLine($"WAD: {(Doom2 ? "Doom II" : "Doom")} format, first map {First}");
         if (_out != null) Directory.CreateDirectory(_out);
         var sw = Stopwatch.StartNew();
         AllMapsLoadAndRender(wad);
@@ -66,18 +73,22 @@ static class Tests
         LiftLowersAndReturns(wad);
         ExitSwitchEndsLevel(wad);
         RocketSplash(wad);
+        AllSpritesPresent(wad);
+        SaveRoundTrip(wad);
+        MusicTests.Run(wad, Check, _out);
+        if (Doom2) Doom2Tests.Run(wad, Check, (n, w) => Arena(w, n), Save);
         RenderPerformance(wad);
         Console.WriteLine($"\n{_pass} passed, {_fail} failed in {sw.Elapsed.TotalSeconds:0.0}s");
         return _fail == 0 ? 0 : 1;
     }
 
-    static void Check(bool ok, string name, string detail = "")
+    internal static void Check(bool ok, string name, string detail = "")
     {
         if (ok) _pass++; else _fail++;
         Console.WriteLine($"{(ok ? "PASS" : "FAIL")}  {name}{(detail.Length > 0 ? "  — " + detail : "")}");
     }
 
-    static void Save(GameSession s, string name)
+    internal static void Save(GameSession s, string name)
     {
         if (_out == null) return;
         var pal = s.CurrentPalette; var scr = s.Screen; int w = s.Renderer.Width;
@@ -88,10 +99,10 @@ static class Tests
         });
     }
 
-    static GameSession Start(WadFile wad, string map = "E1M1", Skill skill = Skill.Medium)
+    static GameSession Start(WadFile wad, string map = null, Skill skill = Skill.Medium)
     {
         var s = new GameSession(wad, 1);
-        s.NewGame(map, skill);
+        s.NewGame(map ?? First, skill);
         return s;
     }
 
@@ -134,7 +145,7 @@ static class Tests
             if (mo.Z < mo.Sector.FloorHeight - 1) outside = true;
         }
         double moved = World.Dist(mo.X - x0, mo.Y - y0);
-        Check(moved > 64, "player walks around E1M1 for 30 s", $"displacement {moved:0} units, max speed {maxStep:0.0}/tic");
+        Check(moved > 64, $"player walks around {First} for 30 s", $"displacement {moved:0} units, max speed {maxStep:0.0}/tic");
         Check(maxStep <= 31, "speed stays within MaxMove");
         Check(!outside, "player never ends below the floor");
         s.Draw(); Save(s, "walk_end");
@@ -146,9 +157,9 @@ static class Tests
         var s = Start(wad);
         var w = s.World;
         var mo = s.Player.Mo;
-        var door = w.Level.Lines.Where(l => l.Special == 1 && l.BackSector != null)
+        var door = w.Level.Lines.Where(l => l.Special is 1 or 31 or 117 or 118 && l.BackSector != null && l.BackSector.SpecialData == null)
             .OrderBy(l => World.Dist((l.V1.X + l.V2.X) / 2 - mo.X, (l.V1.Y + l.V2.Y) / 2 - mo.Y)).FirstOrDefault();
-        if (door == null) { Check(false, "door test", "no manual door in E1M1"); return; }
+        if (door == null) { Check(false, "door test", $"no manual door in {First}"); return; }
         PlaceInFront(w, mo, door, 40);
         double before = door.BackSector.CeilingHeight;
         s.Tick(new TicCmd());   // release "use" (it counts as held when a level starts)
@@ -183,7 +194,7 @@ static class Tests
     }
 
     /// <summary>Find a spot where the player can see a monster placed 128 units ahead.</summary>
-    static (GameSession s, Mobj target) Arena(WadFile wad, int edNum)
+    internal static (GameSession s, Mobj target) Arena(WadFile wad, int edNum)
     {
         var s = Start(wad);
         var w = s.World;
@@ -238,7 +249,7 @@ static class Tests
     static void LiftLowersAndReturns(WadFile wad)
     {
         int[] liftSpecials = { 62, 21, 88, 10, 120, 121, 122, 123 };
-        foreach (var map in new[] { "E1M1", "E1M2", "E1M3", "E1M4" })
+        foreach (var map in Doom2 ? new[] { "MAP01", "MAP02", "MAP03", "MAP04" } : new[] { "E1M1", "E1M2", "E1M3", "E1M4" })
         {
             var s = Start(wad, map);
             var w = s.World;
@@ -255,7 +266,7 @@ static class Tests
             Check(lowest < top - 8 && Math.Abs(sec.FloorHeight - top) < 0.01, $"lift in {map} (special {line.Special}) lowers and returns", $"{top} → {lowest} → {sec.FloorHeight}");
             return;
         }
-        Check(false, "lift test", "no lift found in E1M1–E1M4");
+        Check(false, "lift test", "no lift found in the first four maps");
     }
 
     static void ExitSwitchEndsLevel(WadFile wad)
@@ -271,7 +282,7 @@ static class Tests
         s.Draw(); Save(s, "intermission");
         for (int t = 0; t < 40; t++) s.Tick(new TicCmd());
         s.Tick(new TicCmd { Use = true });
-        Check(s.State == SessionState.Playing && s.CurrentMap == "E1M2", "intermission advances to E1M2", $"map {s.CurrentMap}");
+        Check(s.State == SessionState.Playing && s.CurrentMap == Second, $"intermission advances to {Second}", $"map {s.CurrentMap}");
     }
 
     static void RocketSplash(WadFile wad)
@@ -298,10 +309,100 @@ static class Tests
         Check(rocketSeen && imp.Health <= 0, "rocket flies and kills an imp", $"imp health {imp.Health}");
     }
 
+    static TicCmd RandomCmd(Random rng, int t) => new TicCmd
+    {
+        ForwardMove = rng.Next(3) switch { 0 => 50, 1 => -25, _ => 0 },
+        SideMove = rng.Next(4) == 0 ? (rng.Next(2) == 0 ? 40 : -40) : 0,
+        AngleTurn = (rng.NextDouble() - 0.5) * 0.25,
+        Attack = rng.Next(5) == 0,
+        Use = t % 23 == 0,
+        WeaponSlot = t % 300 == 150 ? 3 : 0,
+    };
+
+    /// <summary>Exact fingerprint of the simulation state (positions, health, animation, map, player).</summary>
+    static string Fingerprint(GameSession s)
+    {
+        var w = s.World;
+        var sb = new System.Text.StringBuilder();
+        foreach (var m in w.Mobjs.Where(m => !m.Removed))
+            sb.Append($"{m.Info.Name}|{BitConverter.DoubleToInt64Bits(m.X)}|{BitConverter.DoubleToInt64Bits(m.Y)}|{BitConverter.DoubleToInt64Bits(m.Z)}|{m.Health}|{SaveRegistry.Of(m.State)}|{m.Tics};");
+        foreach (var sec in w.Level.Sectors) sb.Append($"{sec.FloorHeight},{sec.CeilingHeight},{sec.LightLevel};");
+        var p = s.Player;
+        sb.Append($"P{p.Health},{p.Armor},{string.Join(",", p.Ammo)},{p.ReadyWeapon},{SaveRegistry.Of(p.WeaponSprite.State)},{w.LevelTime},{w.P_Random()}");
+        return Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(System.Text.Encoding.UTF8.GetBytes(sb.ToString())))[..16];
+    }
+
+    static void SaveRoundTrip(WadFile wad)
+    {
+        Check(Path.IsPathRooted(GameSession.DefaultSaveDirectory()), "default save folder is an absolute path", GameSession.DefaultSaveDirectory());
+        Check(SaveRegistry.InfoByName.Count == SaveRegistry.Infos.Count, "every thing type has a unique save name", $"{SaveRegistry.Infos.Count} types, {SaveRegistry.States.Count} states");
+        var a = Start(wad);
+        a.Player.God = true;   // keep the run going whatever happens
+        var rng = new Random(42);
+        for (int t = 0; t < 35 * 12; t++) a.Tick(RandomCmd(rng, t));
+        byte[] save = a.SaveToBytes();
+
+        var b = new GameSession(wad, 1);
+        b.LoadFromBytes(save);
+        // Fingerprint() draws one random number from each world; do it identically on both.
+        string fa0 = Fingerprint(a), fb0 = Fingerprint(b);
+        Check(fa0 == fb0, "loaded game is identical to the saved one", $"{save.Length / 1024} kB, {a.World.Mobjs.Count} objects, {a.World.Thinkers.Count} movers");
+
+        var rngA = new Random(7); var rngB = new Random(7);
+        for (int t = 0; t < 35 * 20; t++) { a.Tick(RandomCmd(rngA, t)); b.Tick(RandomCmd(rngB, t)); }
+        string fa = Fingerprint(a), fb = Fingerprint(b);
+        Check(fa == fb, "saved and loaded games stay identical for 20 s of play", $"{fa} vs {fb}");
+
+        // Slots on disk, quicksave, and refusing a damaged file.
+        var dir = Path.Combine(Path.GetTempPath(), "csdoom-test-saves-" + Environment.ProcessId);
+        a.SaveDirectory = dir; b.SaveDirectory = dir;
+        bool saved = a.SaveGame(2) && a.SaveGame(-1);
+        var info = b.PeekSave(2);
+        bool loaded = b.LoadGame(-1);
+        Check(saved && info != null && info.Map == a.CurrentMap && loaded && Fingerprint(a) == Fingerprint(b), "save slot and quicksave files round-trip",
+            $"slot 3: {info?.Map} {info?.Saved:HH:mm}");
+        File.WriteAllBytes(a.SlotPath(4), new byte[] { 1, 2, 3, 4, 5 });
+        Check(b.PeekSave(4) == null && !b.LoadGame(4) && b.State == SessionState.Playing, "a damaged save is refused without breaking the game");
+        try { Directory.Delete(dir, true); } catch { }
+    }
+
+    /// <summary>Every animation frame of every thing that can appear in this WAD must have a sprite.</summary>
+    static void AllSpritesPresent(WadFile wad)
+    {
+        var sprites = new CsDoom.Graphics.SpriteSet(wad);
+        var doom2Only = new HashSet<int> { 64, 65, 66, 67, 68, 69, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 87, 88, 89, 70, 85, 86 };
+        var missing = new SortedSet<string>();
+        var infos = ThingDefs.ByEdNum.Values.Where(i => Doom2 || !doom2Only.Contains(i.DoomEdNum)).ToList();
+        infos.AddRange(new[] { ThingDefs.Puff, ThingDefs.Blood, ThingDefs.TeleportFog, ThingDefs.ItemFog, ThingDefs.TroopShot, ThingDefs.HeadShot,
+            ThingDefs.BruiserShot, ThingDefs.Rocket, ThingDefs.Plasma, ThingDefs.BfgBall, ThingDefs.BfgExtra });
+        if (Doom2) infos.AddRange(new[] { ThingDefs.TracerShot, ThingDefs.FatShot, ThingDefs.ArachPlaz, ThingDefs.VileFire, ThingDefs.SpawnShot, ThingDefs.SpawnFire });
+        foreach (var info in infos)
+        {
+            if (info.DoomEdNum is 1 or 2 or 3 or 4 or 11 or 14 or 87 or 89) continue;   // invisible markers
+            foreach (var start in new[] { info.Spawn, info.See, info.Pain, info.Melee, info.Missile, info.Death, info.XDeath, info.Raise, info.Heal })
+            {
+                var seen = new HashSet<State>();
+                for (var st = start; st != null && seen.Add(st); st = st.Next)
+                    if (sprites.GetFrame(st.Sprite, st.Frame) == null) missing.Add($"{info.Name}:{st.Sprite}{(char)('A' + st.Frame)}");
+            }
+        }
+        foreach (var w in WeaponDefs.Info)
+        {
+            if (w == null || (!Doom2 && w.Type == WeaponType.SuperShotgun)) continue;
+            foreach (var start in new[] { w.Ready, w.Attack, w.Flash })
+            {
+                var seen = new HashSet<PState>();
+                for (var st = start; st != null && seen.Add(st); st = st.Next)
+                    if (sprites.GetFrame(st.Sprite, st.Frame) == null) missing.Add($"{w.Type}:{st.Sprite}{(char)('A' + st.Frame)}");
+            }
+        }
+        Check(missing.Count == 0, $"all sprite frames of {infos.Count} thing types and the weapons exist", string.Join(", ", missing.Take(20)));
+    }
+
     static void RenderPerformance(WadFile wad)
     {
         var s = new GameSession(wad, 2);
-        s.NewGame("E1M1", Skill.Medium);
+        s.NewGame(First, Skill.Medium);
         var sw = Stopwatch.StartNew();
         int frames = 0;
         for (; frames < 200; frames++)

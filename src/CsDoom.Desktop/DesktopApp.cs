@@ -14,6 +14,7 @@ public sealed class DesktopApp : IDisposable
     private readonly Options _opt;
     private readonly GameSession _s;
     private readonly uint[] _rgba;
+    private readonly bool _closedEarly;
     private Texture2D _tex;
     private AudioStream _stream;
     private readonly short[] _audioBuf = new short[AudioFrames * 2];
@@ -27,16 +28,19 @@ public sealed class DesktopApp : IDisposable
     public DesktopApp(Options opt)
     {
         _opt = opt;
-        var paths = new List<string> { opt.Iwad };
-        paths.AddRange(opt.Pwads);
-        var wad = WadFile.Open(paths.ToArray());
-        _s = new GameSession(wad, opt.Scale);
-        _rgba = new uint[_s.Renderer.Width * _s.Renderer.Height];
-
         Raylib.SetConfigFlags(ConfigFlags.ResizableWindow | ConfigFlags.VSyncHint);
         Raylib.InitWindow(opt.WindowWidth, opt.WindowHeight, "CsDoom");
         Raylib.SetExitKey(KeyboardKey.Null);
         FitWindowToMonitor();
+
+        string iwad = opt.Iwad ?? IwadPicker.Choose(opt.FoundIwads);
+        if (iwad == null) { _closedEarly = true; return; }
+        Raylib.SetWindowTitle("CsDoom – " + Options.DisplayName(iwad));
+        var paths = new List<string> { iwad };
+        paths.AddRange(opt.Pwads);
+        var wad = WadFile.Open(paths.ToArray());
+        _s = new GameSession(wad, opt.Scale);
+        _rgba = new uint[_s.Renderer.Width * _s.Renderer.Height];
         Raylib.SetTargetFPS(0);
         var img = Raylib.GenImageColor(_s.Renderer.Width, _s.Renderer.Height, Color.Black);
         _tex = Raylib.LoadTextureFromImage(img);
@@ -74,6 +78,7 @@ public sealed class DesktopApp : IDisposable
 
     public void Run()
     {
+        if (_closedEarly) return;
         const double ticTime = 1.0 / World.TicRate;
         while (!Raylib.WindowShouldClose() && !_s.QuitRequested)
         {
@@ -122,6 +127,14 @@ public sealed class DesktopApp : IDisposable
             Raylib.ToggleBorderlessWindowed();
         if (Raylib.IsKeyPressed(KeyboardKey.F12))
             Raylib.TakeScreenshot($"csdoom_{DateTime.Now:yyyyMMdd_HHmmss}.png");
+
+        if (!_s.MenuActive)
+        {
+            if (Raylib.IsKeyPressed(KeyboardKey.F2)) _s.HandleKey(MenuKey.SaveMenu);
+            if (Raylib.IsKeyPressed(KeyboardKey.F3)) _s.HandleKey(MenuKey.LoadMenu);
+            if (Raylib.IsKeyPressed(KeyboardKey.F6)) _s.HandleKey(MenuKey.QuickSave);
+            if (Raylib.IsKeyPressed(KeyboardKey.F9)) _s.HandleKey(MenuKey.QuickLoad);
+        }
 
         if (_s.MenuActive || _s.State != SessionState.Playing)
             return;
@@ -199,28 +212,23 @@ public sealed class DesktopApp : IDisposable
         for (int k = 1; k <= 7; k++)
             if (Raylib.IsKeyPressed(KeyboardKey.One + k - 1)) cmd.WeaponSlot = k;
         float wheel = Raylib.GetMouseWheelMove();
-        if (wheel != 0) cmd.WeaponSlot = NextWeaponSlot(wheel < 0 ? 1 : -1);
+        if (wheel != 0) { var nw = NextWeapon(wheel < 0 ? 1 : -1); if (nw != WeaponType.None) cmd.SelectWeapon = nw; }
         return cmd;
     }
 
-    private int NextWeaponSlot(int dir)
+    private WeaponType NextWeapon(int dir)
     {
         var p = _s.Player;
-        var order = new[] { WeaponType.Fist, WeaponType.Chainsaw, WeaponType.Pistol, WeaponType.Shotgun, WeaponType.Chaingun, WeaponType.Missile, WeaponType.Plasma, WeaponType.Bfg };
-        int[] slot = { 1, 1, 2, 3, 4, 5, 6, 7 };
+        var order = new[] { WeaponType.Fist, WeaponType.Chainsaw, WeaponType.Pistol, WeaponType.Shotgun, WeaponType.SuperShotgun,
+                            WeaponType.Chaingun, WeaponType.Missile, WeaponType.Plasma, WeaponType.Bfg };
         var cur = p.PendingWeapon != WeaponType.None ? p.PendingWeapon : p.ReadyWeapon;
         int i = Array.IndexOf(order, cur);
         for (int n = 0; n < order.Length; n++)
         {
             i = (i + dir + order.Length) % order.Length;
-            if (p.Weapons[(int)order[i]] && order[i] != cur)
-            {
-                // Slot 1 toggles between fist and chainsaw; pick the right press count.
-                if (order[i] == WeaponType.Fist && p.Weapons[(int)WeaponType.Chainsaw] && cur != WeaponType.Chainsaw) continue;
-                return slot[i];
-            }
+            if (p.Weapons[(int)order[i]] && order[i] != cur) return order[i];
         }
-        return 0;
+        return WeaponType.None;
     }
 
     // ------------------------------------------------------------------ output
@@ -256,6 +264,7 @@ public sealed class DesktopApp : IDisposable
 
     public void Dispose()
     {
+        if (_closedEarly) { Raylib.CloseWindow(); return; }
         if (_audioOk)
         {
             Raylib.UnloadAudioStream(_stream);

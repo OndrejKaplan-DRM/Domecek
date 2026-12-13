@@ -4,6 +4,24 @@ using CsDoom.Map;
 namespace CsDoom.Game;
 
 /// <summary>Receives sound events from the simulation. Origin null = non-positional.</summary>
+/// <summary>Small xorshift generator whose whole state is one number (so it can be saved).</summary>
+public sealed class Rng
+{
+    public uint State;
+    public Rng(int seed)
+    {
+        State = (uint)seed * 2654435761u ^ 0x9E3779B9u;
+        if (State == 0) State = 1;
+    }
+    public int Next(int n)
+    {
+        uint x = State;
+        x ^= x << 13; x ^= x >> 17; x ^= x << 5;
+        State = x;
+        return (int)(x % (uint)n);
+    }
+}
+
 public interface ISoundSink
 {
     void Start(string sound, Mobj origin, double x, double y);
@@ -46,17 +64,21 @@ public sealed partial class World
     public bool ExitRequested, SecretExit;
     public int ValidCount = 1;
 
-    private readonly Random _rng;
+    private readonly Rng _rng;
     private readonly List<Mobj> _spawnQueue = new();
     private bool _iterating;
 
     public World(Level level, TextureSet textures, Skill skill, Player player, int seed = 1)
+        : this(level, textures, skill, player, seed, true) { }
+
+    private World(Level level, TextureSet textures, Skill skill, Player player, int seed, bool populate)
     {
         Level = level;
         Textures = textures;
         Skill = skill;
         Player = player;
-        _rng = new Random(seed);
+        _rng = new Rng(seed);
+        if (!populate) return;   // loading a saved game fills everything in
         SpawnMapThings();
         SpawnSectorSpecials();
     }

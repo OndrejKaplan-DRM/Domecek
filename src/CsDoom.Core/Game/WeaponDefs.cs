@@ -71,6 +71,12 @@ public static class WeaponDefs
             att => att.F("A", 20, (w, p, s) => w.Sound(p.Mo, "bfg")).F("B", 10, GunFlash).F("B", 10, (w, p, s) => w.A_FireBFG(p)).F("B", 20, ReFire),
             () => P.Of("BFGF").F("A", 11, Light1, true).F("B", 6, Light2, true).F("B", 0, Light0).End());
         Info[(int)WeaponType.Bfg].AmmoPerShot = 40;
+        Def(WeaponType.SuperShotgun, AmmoType.Shell, "SHT2", "A",
+            att => att.F("A", 3).F("A", 7, (w, p, s) => w.A_FireShotgun2(p)).F("B", 7).F("C", 7, (w, p, s) => w.A_CheckReload(p))
+                      .F("D", 7, (w, p, s) => w.Sound(p.Mo, "dbopn")).F("E", 7).F("F", 7, (w, p, s) => w.Sound(p.Mo, "dbload"))
+                      .F("G", 6).F("H", 6, (w, p, s) => { w.Sound(p.Mo, "dbcls"); w.A_ReFire(p, s); }).F("A", 5, ReFire),
+            () => P.Of("SHT2").F("I", 4, Light1, true).F("J", 3, Light2, true).F("J", 0, Light0).End());
+        Info[(int)WeaponType.SuperShotgun].AmmoPerShot = 2;
         Def(WeaponType.Chainsaw, AmmoType.NoAmmo, "SAWG", "CD",
             att => att.F("AB", 4, (w, p, s) => w.A_Saw(p)).F("B", 0, ReFire), null);
     }

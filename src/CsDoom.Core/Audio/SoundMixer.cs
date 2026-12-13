@@ -37,6 +37,9 @@ public sealed class SoundMixer : ISoundSink
     private readonly Channel[] _ch = new Channel[Channels];
     private readonly object _lock = new();
     public float MasterVolume = 0.8f;
+    public float MusicVolume = 0.6f;
+    public MusicPlayer Music;
+    private float[] _musicBuf = Array.Empty<float>();
     public Mobj Listener;
 
     public SoundMixer(WadFile wad)
@@ -132,6 +135,9 @@ public sealed class SoundMixer : ISoundSink
     {
         lock (_lock)
         {
+            if (_musicBuf.Length < frames * 2) _musicBuf = new float[frames * 2];
+            Array.Clear(_musicBuf, 0, frames * 2);
+            Music?.Render(_musicBuf, frames, MusicVolume);
             for (int f = 0; f < frames; f++)
             {
                 float l = 0, r = 0;
@@ -145,7 +151,8 @@ public sealed class SoundMixer : ISoundSink
                     l += v * c.VolL; r += v * c.VolR;
                     c.Pos += c.Step;
                 }
-                l *= MasterVolume * 0.6f; r *= MasterVolume * 0.6f;
+                l = l * MasterVolume * 0.6f + _musicBuf[f * 2];
+                r = r * MasterVolume * 0.6f + _musicBuf[f * 2 + 1];
                 buffer[f * 2] = (short)(Math.Clamp(l, -1f, 1f) * 32767);
                 buffer[f * 2 + 1] = (short)(Math.Clamp(r, -1f, 1f) * 32767);
             }

@@ -4,7 +4,7 @@ namespace CsDoom.Game;
 /// Table of every Doom 1 thing type: sprites, animation sequences, sizes and behaviour flags.
 /// Sequences are written for this engine; sprite names follow the WAD conventions.
 /// </summary>
-public static class ThingDefs
+public static partial class ThingDefs
 {
     // Action shorthands (forwarded to World so the table stays pure data).
     static readonly Action<World, Mobj> Look = (w, m) => w.A_Look(m);
@@ -81,15 +81,18 @@ public static class ThingDefs
         zombie.AttackSound = "pistol";
         zombie.Missile = Seq.Of("POSS").F("E", 10, Face).F("F", 8, PosAttack, true).F("E", 8).Goto(zombie.See);
         HumanDeaths(zombie, "POSS");
+        zombie.Raise = Seq.Of("POSS").F("KJIH", 5).Goto(zombie.See);
 
         var sarge = Mon(9, "ShotgunGuy", "SPOS", 30, 8, 20, 56, 100, 170, "posit2", "posact", "popain", "podth2");
         sarge.Missile = Seq.Of("SPOS").F("E", 10, Face).F("F", 10, SPosAttack, true).F("E", 10).Goto(sarge.See);
         HumanDeaths(sarge, "SPOS");
+        sarge.Raise = Seq.Of("SPOS").F("LKJIH", 5).Goto(sarge.See);
 
         var imp = Mon(3001, "Imp", "TROO", 60, 8, 20, 56, 100, 200, "bgsit1", "bgact", "popain", "bgdth1", seeTics: 3);
         imp.Melee = imp.Missile = Seq.Of("TROO").F("EF", 8, Face).F("G", 6, TroopAttack).Goto(imp.See);
         imp.Pain = Seq.Of("TROO").F("H", 2).F("H", 2, Pain).Goto(imp.See);
         imp.Death = Seq.Of("TROO").F("I", 8).F("J", 8, Scream).F("K", 6).F("L", 6, Fall).F("M", -1).Stay();
+        imp.Raise = Seq.Of("TROO").F("MLKJI", 8).Goto(imp.See);
         imp.XDeath = Seq.Of("TROO").F("N", 5).F("O", 5, XScream).F("P", 5).F("Q", 5, Fall).F("RST", 5).F("U", -1).Stay();
 
         foreach (var (num, name, shadow) in new[] { (3002, "Demon", false), (58, "Spectre", true) })
@@ -100,6 +103,7 @@ public static class ThingDefs
             d.Melee = Seq.Of("SARG").F("EF", 8, Face).F("G", 8, SargAttack).Goto(d.See);
             d.Pain = Seq.Of("SARG").F("H", 2).F("H", 2, Pain).Goto(d.See);
             d.Death = Seq.Of("SARG").F("I", 8).F("J", 8, Scream).F("K", 4).F("L", 4, Fall).F("M", 4).F("N", -1).Stay();
+            d.Raise = Seq.Of("SARG").F("NMLKJI", 5).Goto(d.See);
         }
 
         var skull = new MobjInfo { Name = "LostSoul", DoomEdNum = 3006, SpawnHealth = 100, Speed = 8, Radius = 16, Height = 56, Mass = 50, Damage = 3,
@@ -121,12 +125,15 @@ public static class ThingDefs
         caco.Missile = Seq.Of("HEAD").F("BC", 5, Face).F("D", 5, HeadAttack, true).Goto(caco.See);
         caco.Pain = Seq.Of("HEAD").F("E", 3).F("E", 3, Pain).F("F", 6).Goto(caco.See);
         caco.Death = Seq.Of("HEAD").F("G", 8).F("H", 8, Scream).F("IJ", 8).F("K", 8, Fall).F("L", -1).Stay();
+        caco.Raise = Seq.Of("HEAD").F("LKJIHG", 8).Goto(caco.See);
         Reg(caco);
 
         var baron = Mon(3003, "Baron", "BOSS", 1000, 8, 24, 64, 1000, 50, "brssit", "dmact", "dmpain", "brsdth");
         baron.Melee = baron.Missile = Seq.Of("BOSS").F("EF", 8, Face).F("G", 8, BruisAttack).Goto(baron.See);
         baron.Pain = Seq.Of("BOSS").F("H", 2).F("H", 2, Pain).Goto(baron.See);
         baron.Death = Seq.Of("BOSS").F("I", 8).F("J", 8, Scream).F("K", 8).F("L", 8, Fall).F("MN", 8).F("O", -1, BossDeath).Stay();
+        baron.Raise = Seq.Of("BOSS").F("ONMLKJI", 8).Goto(baron.See);
+        baron.Species = "Bruiser";
 
         var cyber = Mon(16, "Cyberdemon", "CYBR", 4000, 16, 40, 110, 1000, 20, "cybsit", "dmact", "dmpain", "cybdth");
         cyber.See = Seq.Of("CYBR").F("A", 3, Hoof).F("ABBC", 3, Chase).F("C", 3, Metal).F("DD", 3, Chase).Loop();
@@ -244,6 +251,8 @@ public static class ThingDefs
         Hang(63, "HangingTwitching2", "GOR1", "ABCB", 10, false, 68);
 
         // Markers (no sprite, never spawned as visible things).
+        DefineDoom2(clip, shotgun, chaingun);
+
         foreach (int n in new[] { 1, 2, 3, 4, 11, 14 }) ByEdNum[n] = new MobjInfo { Name = "Marker" + n, DoomEdNum = n, Flags = MF.NoSector | MF.NoBlockmap };
         ByEdNum[14].Spawn = Seq.Of("TFOG").F("A", -1).Stay();
     }

@@ -18,19 +18,23 @@ jobs:
       - name: Fetch Freedoom if the WAD is not in the repository
         shell: pwsh
         run: |
-          if (-not (Test-Path wad/freedoom1.wad)) {
+          if (-not (Test-Path wad/freedoom1.wad) -or -not (Test-Path wad/freedoom2.wad)) {
             New-Item -ItemType Directory -Force wad | Out-Null
             Invoke-WebRequest https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip -OutFile fd.zip
             Expand-Archive fd.zip -DestinationPath fd
             Copy-Item fd/freedoom-0.13.0/freedoom1.wad wad/
+            Copy-Item fd/freedoom-0.13.0/freedoom2.wad wad/
             Copy-Item fd/freedoom-0.13.0/COPYING.txt wad/FREEDOOM-COPYING.txt
           }
 
       - name: Build
         run: dotnet build -c Release
 
-      - name: Headless gameplay tests
-        run: dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom1.wad test-out
+      - name: Headless tests (Doom)
+        run: dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom1.wad test-out/doom
+
+      - name: Headless tests (Doom II)
+        run: dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom2.wad test-out/doom2
 
       - name: Publish single-file exe
         run: >

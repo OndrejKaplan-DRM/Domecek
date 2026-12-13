@@ -4,6 +4,7 @@ namespace CsDoom.Desktop;
 public sealed class Options
 {
     public string Iwad;
+    public readonly List<string> FoundIwads = new();
     public readonly List<string> Pwads = new();
     public string Warp;
     public int Skill = 3;
@@ -41,14 +42,20 @@ public sealed class Options
                 }
             }
         }
-        o.Iwad ??= FindIwad();
         if (o.Iwad == null)
-            throw new FileNotFoundException(
-                "No IWAD found. Put doom1.wad, doom.wad or freedoom1.wad next to CsDoom.exe (or in a 'wad' folder), or use -iwad <file>.");
+        {
+            o.FoundIwads.AddRange(FindIwads());
+            if (o.FoundIwads.Count == 0)
+                throw new FileNotFoundException(
+                    "No IWAD found. Put doom1.wad, doom.wad, doom2.wad or freedoom1.wad next to CsDoom.exe (or in a 'wad' folder), or use -iwad <file>.");
+            // With several games available the window lets the player choose.
+            if (o.FoundIwads.Count == 1 || o.Warp != null) o.Iwad = o.FoundIwads[0];
+        }
         return o;
     }
 
-    private static string FindIwad()
+    /// <summary>Every known IWAD in the usual places, best first, one per file name.</summary>
+    private static IEnumerable<string> FindIwads()
     {
         var dirs = new List<string> { AppContext.BaseDirectory, Directory.GetCurrentDirectory() };
         dirs.AddRange(dirs.Select(d => Path.Combine(d, "wad")).ToList());
@@ -60,8 +67,18 @@ public sealed class Options
                 if (!Directory.Exists(d)) continue;
                 // Case-insensitive match (Linux file systems).
                 var hit = Directory.EnumerateFiles(d).FirstOrDefault(f => Path.GetFileName(f).Equals(name, StringComparison.OrdinalIgnoreCase));
-                if (hit != null) return hit;
+                if (hit != null) { yield return hit; break; }
             }
-        return null;
     }
+
+    public static string DisplayName(string path) => Path.GetFileName(path).ToLowerInvariant() switch
+    {
+        "doom.wad" => "DOOM",
+        "doomu.wad" => "The Ultimate DOOM",
+        "doom1.wad" => "DOOM (shareware)",
+        "freedoom1.wad" => "Freedoom: Phase 1",
+        "doom2.wad" => "DOOM II: Hell on Earth",
+        "freedoom2.wad" => "Freedoom: Phase 2",
+        var n => n,
+    };
 }

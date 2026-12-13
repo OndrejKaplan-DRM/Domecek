@@ -181,9 +181,9 @@ public sealed partial class World
         bool red = p.Cards[(int)CardType.RedCard] || p.Cards[(int)CardType.RedSkull];
         (bool ok, string color) = special switch
         {
-            26 or 32 => (blue, "blue"),
-            27 or 34 => (yellow, "yellow"),
-            28 or 33 => (red, "red"),
+            26 or 32 or 99 or 133 => (blue, "blue"),
+            27 or 34 or 136 or 137 => (yellow, "yellow"),
+            28 or 33 or 134 or 135 => (red, "red"),
             _ => (true, ""),
         };
         if (!ok)
@@ -698,6 +698,16 @@ public sealed partial class World
             case 127: if (BuildStairs(line, 16, 4)) ChangeSwitch(line, false); break;
             case 131: if (DoFloor(line, FloorKind.RaiseFloorTurbo)) ChangeSwitch(line, false); break;
             case 140: if (DoFloor(line, FloorKind.RaiseFloor512)) ChangeSwitch(line, false); break;
+
+            // Locked blazing doors (switches)
+            case 133: case 135: case 137:
+                if (!HasKey(thing, sp)) return false;
+                if (DoDoor(line, DoorKind.BlazeOpen)) ChangeSwitch(line, false);
+                break;
+            case 99: case 134: case 136:
+                if (!HasKey(thing, sp)) return false;
+                if (DoDoor(line, DoorKind.BlazeOpen)) ChangeSwitch(line, true);
+                break;
 
             // SR switches
             case 42: if (DoDoor(line, DoorKind.Close)) ChangeSwitch(line, true); break;

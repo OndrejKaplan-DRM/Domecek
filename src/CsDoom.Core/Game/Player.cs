@@ -8,9 +8,10 @@ public struct TicCmd
     public double AngleTurn;    // radians this tic, positive = left
     public bool Attack, Use;
     public int WeaponSlot;      // 0 = none, 1..7 = number keys
+    public WeaponType? SelectWeapon; // direct choice (mouse wheel), null = no change
 }
 
-public enum WeaponType { Fist, Pistol, Shotgun, Chaingun, Missile, Plasma, Bfg, Chainsaw, NumWeapons, None }
+public enum WeaponType { Fist, Pistol, Shotgun, Chaingun, Missile, Plasma, Bfg, Chainsaw, SuperShotgun, NumWeapons, None }
 public enum AmmoType { Clip, Shell, Cell, Missile, NumAmmo, NoAmmo }
 public enum PowerType { Invulnerability, Strength, Invisibility, IronFeet, AllMap, Infrared, NumPowers }
 public enum CardType { BlueCard, YellowCard, RedCard, BlueSkull, YellowSkull, RedSkull, NumCards }

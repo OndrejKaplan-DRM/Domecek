@@ -8,7 +8,7 @@ using CsDoom.Wad;
 
 namespace CsDoom;
 
-public enum MenuKey { Up, Down, Left, Right, Enter, Back, Automap, ZoomIn, ZoomOut }
+public enum MenuKey { Up, Down, Left, Right, Enter, Back, Automap, ZoomIn, ZoomOut, SaveMenu, LoadMenu, QuickSave, QuickLoad }
 public enum SessionState { Title, Playing, Intermission, Finished }
 
 /// <summary>
@@ -47,6 +47,18 @@ public sealed class GameSession
     private string _cheatBuffer = "";
     private int _seed = 1;
 
+    public const int SaveSlots = 6;
+    public string SaveDirectory = DefaultSaveDirectory();
+
+    /// <summary>%APPDATA%\CsDoom\saves on Windows, ~/.config/CsDoom/saves elsewhere; next to the game as a fallback.</summary>
+    public static string DefaultSaveDirectory()
+    {
+        string root = "";
+        try { root = Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData, Environment.SpecialFolderOption.Create); } catch { }
+        if (string.IsNullOrEmpty(root)) root = AppContext.BaseDirectory;
+        return Path.GetFullPath(Path.Combine(root, "CsDoom", "saves"));
+    }
+
     public bool MenuActive => _menu.Active;
     public byte[] Screen => Renderer.Screen;
     public uint[] CurrentPalette => Palette.Rgba[PaletteIndex];
@@ -61,10 +73,15 @@ public sealed class GameSession
         Canvas = new Canvas(Renderer.Screen, Renderer.Width, Renderer.Height, Renderer.Scale, Sprites);
         StatusBar = new StatusBar(Canvas);
         Sound = new SoundMixer(wad);
+        var bank = GenMidiBank.Load(wad.TryGet("GENMIDI"));
+        if (bank != null) Sound.Music = new MusicPlayer(bank, SoundMixer.OutputRate);
         for (int e = 1; e <= 4; e++) if (wad.Has($"E{e}M1")) Episodes.Add($"E{e}M1");
         if (Episodes.Count == 0 && wad.Has("MAP01")) Episodes.Add("MAP01");
         _menu = new Menu(this);
+        PlayMusic(Doom2 ? "D_DM2TTL" : "D_INTRO", false);
     }
+
+    public bool Doom2 => !Wad.Has("E1M1") && Wad.Has("MAP01");
 
     // ------------------------------------------------------------------ flow
 
@@ -89,6 +106,7 @@ public sealed class GameSession
         Automap.Active = false;
         State = SessionState.Playing;
         _menu.Close();
+        PlayMusic(MapMusic(map), true);
     }
 
     public void RestartLevel()
@@ -103,6 +121,7 @@ public sealed class GameSession
         World = null;
         State = SessionState.Title;
         _menu.OpenMain();
+        PlayMusic(Doom2 ? "D_DM2TTL" : "D_INTRO", false);
     }
 
     public static string NextMap(string cur, bool secret, WadFile wad)
@@ -127,6 +146,42 @@ public sealed class GameSession
         return null;
     }
 
+    // ------------------------------------------------------------------ music
+
+    private static readonly string[] Doom2Music =
+    {
+        "RUNNIN", "STALKS", "COUNTD", "BETWEE", "DOOM", "THE_DA", "SHAWN", "DDTBLU", "IN_CIT", "DEAD",
+        "STLKS2", "THEDA2", "DOOM2", "DDTBL2", "RUNNI2", "DEAD2", "STLKS3", "ROMERO", "SHAWN2", "MESSAG",
+        "COUNT2", "DDTBL3", "AMPIE", "THEDA3", "ADRIAN", "MESSG2", "ROMER2", "TENSE", "SHAWN3", "OPENIN",
+        "EVIL", "ULTIMA",
+    };
+
+    // Episode 4 of The Ultimate Doom reuses earlier tracks.
+    private static readonly string[] Episode4Music = { "E3M4", "E3M2", "E3M3", "E1M5", "E2M7", "E2M4", "E2M6", "E2M5", "E1M9" };
+
+    public string MapMusic(string map)
+    {
+        if (map.StartsWith("MAP") && int.TryParse(map.AsSpan(3), out int n) && n >= 1 && n <= Doom2Music.Length) return "D_" + Doom2Music[n - 1];
+        if (map.Length == 4 && map[0] == 'E')
+        {
+            string direct = "D_" + map;
+            if (Wad.Has(direct)) return direct;
+            if (map[1] == '4' && map[3] >= '1' && map[3] <= '9') return "D_" + Episode4Music[map[3] - '1'];
+        }
+        return null;
+    }
+
+    public void PlayMusic(string lump, bool loop)
+    {
+        var m = Sound.Music;
+        if (m == null) return;
+        if (lump == null) { m.Stop(); return; }
+        if (m.CurrentName == lump && m.Playing) return;
+        var score = MusicScore.Load(Wad.TryGet(lump));
+        if (score == null || score.Events.Count == 0) { m.Stop(); return; }
+        m.Play(score, lump, loop);
+    }
+
     // ------------------------------------------------------------------ input
 
     public void HandleKey(MenuKey key)
@@ -137,9 +192,15 @@ public sealed class GameSession
             case SessionState.Title:
             case SessionState.Finished:
                 if (key is MenuKey.Enter or MenuKey.Back) _menu.OpenMain();
+                else if (key == MenuKey.LoadMenu) _menu.OpenSlots(false, null);
+                else if (key == MenuKey.QuickLoad) LoadGame(-1);
                 break;
             case SessionState.Playing:
                 if (key == MenuKey.Back) _menu.OpenPause();
+                else if (key == MenuKey.SaveMenu) _menu.OpenSlots(true, null);
+                else if (key == MenuKey.LoadMenu) _menu.OpenSlots(false, null);
+                else if (key == MenuKey.QuickSave) SaveGame(-1);
+                else if (key == MenuKey.QuickLoad) LoadGame(-1);
                 else if (key == MenuKey.Automap) Automap.Active = !Automap.Active;
                 else if (key == MenuKey.ZoomIn && Automap.Active) Automap.ZoomIn();
                 else if (key == MenuKey.ZoomOut && Automap.Active) Automap.ZoomOut();
@@ -195,6 +256,118 @@ public sealed class GameSession
         }
     }
 
+    // ------------------------------------------------------------------ save / load
+
+    public sealed record SaveInfo(string Map, Skill Skill, int LevelTime, DateTime Saved);
+
+    private const string SaveMagic = "CSDOOMSV";
+    private const int SaveVersion = 1;
+
+    public string SlotPath(int slot) => Path.Combine(SaveDirectory, slot < 0 ? "quicksave.dsg" : $"save{slot}.dsg");
+
+    /// <summary>Slot -1 is the quick-save slot.</summary>
+    public bool SaveGame(int slot)
+    {
+        if (State != SessionState.Playing || World == null || Player.Status != PlayerStatus.Alive)
+        {
+            World?.SetMessage("You can't save if you aren't playing!");
+            return false;
+        }
+        try
+        {
+            Directory.CreateDirectory(SaveDirectory);
+            string path = SlotPath(slot), tmp = path + ".tmp";
+            File.WriteAllBytes(tmp, SaveToBytes());
+            File.Move(tmp, path, true);
+            World.SetMessage(slot < 0 ? "Quicksaved." : $"Game saved to slot {slot + 1}.");
+            return true;
+        }
+        catch (Exception e)
+        {
+            World.SetMessage("Save failed: " + e.Message);
+            return false;
+        }
+    }
+
+    public bool LoadGame(int slot)
+    {
+        string path = SlotPath(slot);
+        if (!File.Exists(path)) { World?.SetMessage(slot < 0 ? "No quicksave yet." : "That slot is empty."); return false; }
+        try
+        {
+            LoadFromBytes(File.ReadAllBytes(path));
+            World.SetMessage(slot < 0 ? "Quickloaded." : $"Loaded slot {slot + 1}.");
+            return true;
+        }
+        catch (Exception e) when (e is InvalidDataException or EndOfStreamException or IOException)
+        {
+            World?.SetMessage("Can't load: " + e.Message);
+            return false;
+        }
+    }
+
+    public byte[] SaveToBytes()
+    {
+        using var ms = new MemoryStream();
+        using (var w = new BinaryWriter(ms, System.Text.Encoding.UTF8, true))
+        {
+            w.Write(SaveMagic); w.Write(SaveVersion);
+            w.Write(SaveRegistry.Fingerprint);
+            w.Write(Wad.Lumps.Count);
+            w.Write(CurrentMap); w.Write((int)Skill); w.Write(World.LevelTime); w.Write(DateTime.Now.ToBinary());
+            World.Save(w);
+        }
+        return ms.ToArray();
+    }
+
+    public void LoadFromBytes(byte[] data)
+    {
+        using var r = new BinaryReader(new MemoryStream(data), System.Text.Encoding.UTF8);
+        var info = ReadHeader(r) ?? throw new InvalidDataException("not a CsDoom save");
+        var level = Level.Load(Wad, info.Map, Textures);
+        for (int i = 0; i < Textures.WallTranslation.Length; i++) Textures.WallTranslation[i] = i;
+        for (int i = 0; i < Textures.FlatTranslation.Length; i++) Textures.FlatTranslation[i] = i;
+        Sound.StopAll();
+        var world = World.Load(r, level, Textures, info.Skill, Player);
+        world.SoundSink = Sound;
+        World = world;
+        Skill = info.Skill;
+        CurrentMap = info.Map;
+        Sound.Listener = Player.Mo;
+        Renderer.SetSky(info.Map);
+        Automap.Active = false;
+        State = SessionState.Playing;
+        _menu.Close();
+        PlayMusic(MapMusic(info.Map), true);
+    }
+
+    private SaveInfo ReadHeader(BinaryReader r)
+    {
+        if (r.ReadString() != SaveMagic) return null;
+        if (r.ReadInt32() != SaveVersion) throw new InvalidDataException("save from another version of CsDoom");
+        if (r.ReadUInt32() != SaveRegistry.Fingerprint) throw new InvalidDataException("save from another version of CsDoom");
+        if (r.ReadInt32() != Wad.Lumps.Count) throw new InvalidDataException("save belongs to a different WAD");
+        string map = r.ReadString();
+        var skill = (Skill)r.ReadInt32();
+        int time = r.ReadInt32();
+        var saved = DateTime.FromBinary(r.ReadInt64());
+        if (!Wad.Has(map)) throw new InvalidDataException($"map {map} is not in this WAD");
+        return new SaveInfo(map, skill, time, saved);
+    }
+
+    /// <summary>Header of a slot for the menu, or null when empty or unreadable.</summary>
+    public SaveInfo PeekSave(int slot)
+    {
+        try
+        {
+            string path = SlotPath(slot);
+            if (!File.Exists(path)) return null;
+            using var r = new BinaryReader(File.OpenRead(path), System.Text.Encoding.UTF8);
+            return ReadHeader(r);
+        }
+        catch { return null; }
+    }
+
     // ------------------------------------------------------------------ tick
 
     public void Tick(TicCmd cmd)
@@ -230,11 +403,12 @@ public sealed class GameSession
         Sound.StopAll();
         Sound.Listener = null;
         Sound.Start("barexp", null, 0, 0);
+        PlayMusic(Doom2 ? "D_DM2INT" : "D_INTER", true);
     }
 
     private void AdvanceFromIntermission()
     {
-        if (_nextMap == null) { State = SessionState.Finished; World = null; return; }
+        if (_nextMap == null) { State = SessionState.Finished; World = null; PlayMusic(Doom2 ? "D_READ_M" : "D_VICTOR", true); return; }
         StartMap(_nextMap);
     }
 

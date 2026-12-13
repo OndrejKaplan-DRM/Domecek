@@ -47,7 +47,7 @@ public sealed class StatusBar
             bool owned = wslot switch
             {
                 2 => p.Weapons[(int)WeaponType.Pistol],
-                3 => p.Weapons[(int)WeaponType.Shotgun],
+                3 => p.Weapons[(int)WeaponType.Shotgun] || p.Weapons[(int)WeaponType.SuperShotgun],
                 4 => p.Weapons[(int)WeaponType.Chaingun],
                 5 => p.Weapons[(int)WeaponType.Missile],
                 6 => p.Weapons[(int)WeaponType.Plasma],
