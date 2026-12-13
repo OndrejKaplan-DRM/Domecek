@@ -1,0 +1,50 @@
+name: build
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 8.0.x
+
+      - name: Fetch Freedoom if the WAD is not in the repository
+        shell: pwsh
+        run: |
+          if (-not (Test-Path wad/freedoom1.wad)) {
+            New-Item -ItemType Directory -Force wad | Out-Null
+            Invoke-WebRequest https://github.com/freedoom/freedoom/releases/download/v0.13.0/freedoom-0.13.0.zip -OutFile fd.zip
+            Expand-Archive fd.zip -DestinationPath fd
+            Copy-Item fd/freedoom-0.13.0/freedoom1.wad wad/
+            Copy-Item fd/freedoom-0.13.0/COPYING.txt wad/FREEDOOM-COPYING.txt
+          }
+
+      - name: Build
+        run: dotnet build -c Release
+
+      - name: Headless gameplay tests
+        run: dotnet run --project tools/CsDoom.Headless -c Release -- test wad/freedoom1.wad test-out
+
+      - name: Publish single-file exe
+        run: >
+          dotnet publish src/CsDoom.Desktop -c Release -r win-x64 --self-contained true
+          -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+          -p:EnableCompressionInSingleFile=true -p:DebugType=none -o publish/win-x64
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: CsDoom-win-x64
+          path: publish/win-x64
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-screenshots
+          path: test-out
