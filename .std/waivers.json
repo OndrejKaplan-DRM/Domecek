@@ -1,0 +1,12 @@
+{
+  "G1": {
+    "reason": "testy jsou v C# (tools/Domecek.Headless, 60 + 69 testů, CI); katalog .cs nečte (podnět domecek.md)",
+    "until": "2027-03-31",
+    "date": "2026-12-24"
+  },
+  "D3": {
+    "reason": "řízený konec existuje: Menu Quit game -> GameSession.QuitRequested -> Raylib.CloseWindow (DesktopApp); katalog .cs nečte",
+    "until": "2027-03-31",
+    "date": "2026-12-24"
+  }
+}

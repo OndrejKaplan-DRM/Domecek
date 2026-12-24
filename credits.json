@@ -1,0 +1,65 @@
+{
+  "about": "Manifest assetů a závislostí (standard I1). Cesta nebo vzor, co to je, autor, licence (SPDX), zdroj, úpravy.",
+  "items": [
+    {
+      "path": "wad/freedoom1.wad",
+      "what": "Freedoom: Phase 1 0.13.0 (mapy, textury, zvuky, sprity, hudba)",
+      "author": "Freedoom project",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/freedoom/freedoom/releases/tag/v0.13.0",
+      "modified": "beze změny; licence v wad/FREEDOOM-COPYING.txt"
+    },
+    {
+      "path": "wad/freedoom2.wad",
+      "what": "Freedoom: Phase 2 0.13.0",
+      "author": "Freedoom project",
+      "license": "BSD-3-Clause",
+      "source": "https://github.com/freedoom/freedoom/releases/tag/v0.13.0",
+      "modified": "beze změny"
+    },
+    {
+      "path": "wad/FREEDOOM-COPYING.txt",
+      "what": "Licence Freedoom",
+      "author": "Freedoom project",
+      "license": "BSD-3-Clause",
+      "source": "freedoom-0.13.0.zip"
+    },
+    {
+      "path": "src/Domecek.Desktop/fonts/Anton-Regular.ttf",
+      "what": "Písmo Anton (nadpisy, logo)",
+      "author": "Vernon Adams",
+      "license": "OFL-1.1",
+      "source": "https://github.com/google/fonts/tree/main/ofl/anton",
+      "modified": "beze změny, vloženo do exe; licence OFL-Anton.txt"
+    },
+    {
+      "path": "src/Domecek.Desktop/fonts/FiraSans-*.ttf",
+      "what": "Písmo Fira Sans Regular a SemiBold (text UI)",
+      "author": "Mozilla Foundation, Carrois Apostrophe",
+      "license": "OFL-1.1",
+      "source": "https://github.com/mozilla/Fira",
+      "modified": "beze změny, vloženo do exe; licence OFL-FiraSans.txt"
+    },
+    {
+      "path": "nuget:Raylib-cs 8.1.0",
+      "what": "C# vazba na raylib (okno, vstup, zvuk, OpenGL)",
+      "author": "ChrisDill a přispěvatelé",
+      "license": "Zlib",
+      "source": "https://github.com/ChrisDill/Raylib-cs"
+    },
+    {
+      "path": "native:raylib 5.5",
+      "what": "raylib (uvnitř Raylib-cs)",
+      "author": "Ramon Santamaria a přispěvatelé",
+      "license": "Zlib",
+      "source": "https://github.com/raysan5/raylib"
+    },
+    {
+      "path": "doom1.wad, doom.wad, doom2.wad",
+      "what": "Originální WADy id Software – nejsou v repu, hráč je dodá sám",
+      "author": "id Software",
+      "license": "proprietární",
+      "source": "vlastní kopie hráče"
+    }
+  ]
+}

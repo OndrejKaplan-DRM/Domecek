@@ -1,0 +1,53 @@
+{
+  "name": "Domeček",
+  "id": "domecek",
+  "stage": "S1",
+  "author": "Ondřej Kaplan (zadání), Kristína (Claude) (kód)",
+  "repo": "https://github.com/OndrejKaplan-DRM/Domecek",
+  "distribution": "private",
+  "ai": {
+    "tools": [
+      "Claude"
+    ],
+    "models": [
+      "Claude Opus 5.5"
+    ],
+    "tokens": "neznámé"
+  },
+  "env": {
+    "runtime": ".NET 8, Raylib-cs 8.1.0 (raylib 5.5), OpenGL 3.3",
+    "ci": "GitHub Actions windows-latest",
+    "gpu_low": "Intel HD 520 (neověřeno)"
+  },
+  "profiles": {
+    "low": {
+      "device": "Lenovo T460: Core i5 6. gen., Intel HD 520, 8 GB RAM",
+      "target_fps": 30,
+      "settings": "Detail povrchů Nízký nebo Střední, rozlišení scény 50–75 %"
+    },
+    "high": {
+      "device": "herní PC s grafikou s 8 GB VRAM",
+      "target_fps": 60,
+      "settings": "Detail povrchů Vysoký, rozlišení scény 100 %"
+    }
+  },
+  "budgets": {},
+  "std": {
+    "stage": "S1",
+    "type": "app",
+    "std_version": "1.3.0",
+    "src_dirs": [
+      "src",
+      "tools"
+    ],
+    "dist_dirs": [
+      "publish"
+    ],
+    "build": "dotnet",
+    "settings_schema": "src/Domecek.Core/GameSession.cs (SaveSettings / ApplySetting)",
+    "version_source": "src/Domecek.Desktop/Domecek.Desktop.csproj <Version>",
+    "test": "dotnet run --project tools/Domecek.Headless -c Release -- test wad/freedoom1.wad test-out"
+  },
+  "version": "2.0.0",
+  "license": "MIT"
+}

@@ -7,3 +7,11 @@ test-out/
 .vs/
 .idea/
 csdoom_*.png
+# std
+node_modules/
+.DS_Store
+Thumbs.db
+*.log
+.env
+.env.*
+__pycache__/

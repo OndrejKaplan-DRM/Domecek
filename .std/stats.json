@@ -1,0 +1,27 @@
+{
+  "name": "Domeček",
+  "version": "2.0.0",
+  "build_date": "2026-12-24T12:52",
+  "commit": "f036431",
+  "commits": 9,
+  "first_commit": "2026-12-13T02:32:41+01:00",
+  "last_commit": "2026-12-13T18:03:27+01:00",
+  "history_complete": true,
+  "sessions": 1,
+  "journal_entries": 30,
+  "minutes_logged": 5,
+  "tests": 0,
+  "ai": {
+    "tools": [
+      "Claude"
+    ],
+    "models": [
+      "Claude Opus 5.5"
+    ],
+    "tokens": "neznámé"
+  },
+  "author": "Ondřej Kaplan (zadání), Kristína (Claude) (kód)",
+  "repo": "https://github.com/OndrejKaplan-DRM/Domecek",
+  "license": "MIT",
+  "note": "Údaje, které nejde zjistit (tokeny, přesný čas modelu), jsou \"neznámé\"; nic se neodhaduje."
+}
